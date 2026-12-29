@@ -76,7 +76,7 @@
     S.e20 = ema(S.c, 20); S.e50 = ema(S.c, 50); S.e200 = ema(S.c, 200); S.rsi = rsi(S.c, 14); S.atr = atr(S.h, S.l, S.c, 14); S.vavg = sma(S.v, 20);
     var c20 = chan(S, 20), c10 = chan(S, 10); S.hi20 = c20.hi; S.lo20 = c20.lo; S.hi10 = c10.hi; S.lo10 = c10.lo;
     S.x1 = htf(S, T.htf[0], T.ms); S.x2 = htf(S, T.htf[1], T.ms);
-    primeInd(S); vpInd(S); hmInd(S);
+    primeInd(S); vpInd(S); hmInd(S); smcInd(S);
     ext = ext || {};
     S.fund = alignSeries(S, T.ms, ext.fund);
     /* funding averaged over the last 3 days of settlements */
@@ -177,6 +177,94 @@
     S.r9 = r; S.r9g = g; S.r9w = wma(r, 21);
     S.bbw = new Float64Array(S.n).fill(NaN); for (var i = 20; i < S.n; i++) { var m = (S.bbU[i] + S.bbL[i]) / 2; if (m > 0) S.bbw[i] = (S.bbU[i] - S.bbL[i]) / m; }
   }
+  /* ---- Sweep + MSS + FVG (from the "Don't sell supply blindly" SMC post) ----
+     Higher-timeframe zones (S.x1): supply = last up-candle before a down-candle whose body is >= 1.2 ATR and which
+     closes below the prior 5 lows; the zone runs from that up-candle's open to the highest high of the two; it dies when
+     a higher-timeframe candle closes above it. Demand mirrors it. On the trading timeframe, an EVENT is: a first trade
+     above a confirmed swing high (BSL, pivot of 2 bars each side) inside an active supply zone that closes back below it
+     (sweep), then within 8 candles a close below the swing low between the BSL and the sweep, with no new high (MSS).
+     The event records the entry zone (largest fair value gap of the drop, else the last up-candle's open-to-high), the
+     swept high (stop) and the low the rally started from (sell-side liquidity, the target). Everything is known when it
+     is recorded: pivots are used only once confirmed, zones only once their candle has closed. */
+  var SMC = { piv: 2, bslAge: 30, mssBars: 8, entryBars: 12, minR: 1.5, maxR: 6, dispA: 1.2, zoneAge: 120 };
+  function smcZones(X) {
+    var zs = [];
+    for (var j = 6; j < X.n; j++) {
+      var A = X.atr[j]; if (!(A > 0)) continue;
+      for (var d = -1; d <= 1; d += 2) {
+        var body = d < 0 ? X.o[j] - X.c[j] : X.c[j] - X.o[j]; if (body < SMC.dispA * A) continue;
+        var brk = true; for (var k = j - 5; k < j; k++) if (d < 0 ? X.c[j] >= X.l[k] : X.c[j] <= X.h[k]) { brk = false; break; }
+        if (!brk) continue;
+        for (var u = j - 1; u >= j - 4; u--) {
+          if (d < 0 ? X.c[u] > X.o[u] : X.c[u] < X.o[u]) {
+            var top = d < 0 ? Math.max(X.h[u], X.h[j]) : X.o[u], bot = d < 0 ? X.o[u] : Math.min(X.l[u], X.l[j]), inv = Infinity;
+            for (var q = j + 1; q < X.n; q++) if (d < 0 ? X.c[q] > top : X.c[q] < bot) { inv = q; break; }
+            zs.push({ d: d, top: top, bot: bot, j: j, inv: inv }); break;
+          }
+        }
+      }
+    }
+    return zs;
+  }
+  function smcInd(S) {
+    var n = S.n, P = SMC.piv, X = S.x1, zs = X && X.n ? smcZones(X) : [], ev = [], k;
+    S.smcZ = zs; S.smcEv = ev; S.smcByM = {};
+    var ph = new Int8Array(n), pl = new Int8Array(n);
+    for (k = P; k < n - P; k++) {
+      var isH = true, isL = true;
+      for (var q = k - P; q <= k + P; q++) { if (q === k) continue; if (S.h[q] >= S.h[k] && (q > k || S.h[q] > S.h[k])) isH = false; if (S.l[q] <= S.l[k] && (q > k || S.l[q] < S.l[k])) isL = false; }
+      if (isH) ph[k] = 1; if (isL) pl[k] = 1;
+    }
+    function zoneAt(s, d, px, A) {
+      var jj = X.map[s]; if (jj < 0) return false;
+      for (var z = zs.length - 1; z >= 0; z--) { var Z = zs[z]; if (Z.d !== d || Z.j > jj || Z.inv <= jj || jj - Z.j > SMC.zoneAge) continue; if (d < 0 ? px >= Z.bot && px <= Z.top + A : px <= Z.top && px >= Z.bot - A) return true; }
+      return false;
+    }
+    for (var s = 50; s < n - 1; s++) {
+      var A = S.atr[s]; if (!(A > 0)) continue;
+      for (var d = -1; d <= 1; d += 2) {
+        /* latest swing point already confirmed before the sweep bar (pivot k is known at k + P) */
+        var p = -1; for (k = s - 1 - P; k >= s - SMC.bslAge && k >= P; k--) if (d < 0 ? ph[k] : pl[k]) { p = k; break; }
+        if (p < 0) continue;
+        var lvl = d < 0 ? S.h[p] : S.l[p], first = true;
+        for (k = p + 1; k < s; k++) if (d < 0 ? S.h[k] > lvl : S.l[k] < lvl) { first = false; break; }
+        if (!first || !(d < 0 ? S.h[s] > lvl && S.c[s] < lvl : S.l[s] < lvl && S.c[s] > lvl)) continue;
+        if (!zoneAt(s, d, d < 0 ? S.h[s] : S.l[s], A)) continue;
+        var ext = d < 0 ? S.h[s] : S.l[s], sw = d < 0 ? Infinity : -Infinity;
+        for (k = p; k <= s; k++) sw = d < 0 ? Math.min(sw, S.l[k]) : Math.max(sw, S.h[k]);
+        for (var m = s + 1; m <= s + SMC.mssBars && m < n; m++) {
+          if (d < 0 ? S.h[m] > ext : S.l[m] < ext) break; /* new extreme: no shift */
+          if (d < 0 ? S.c[m] < sw : S.c[m] > sw) {
+            var zt = null, zb = null, best = 0;
+            for (k = s + 1; k + 1 <= m; k++) { var g = d < 0 ? S.l[k - 1] - S.h[k + 1] : S.l[k + 1] - S.h[k - 1]; if (g > best) { best = g; zb = d < 0 ? S.h[k + 1] : S.h[k - 1]; zt = d < 0 ? S.l[k - 1] : S.l[k + 1]; } }
+            if (zt == null) for (k = s; k >= s - 5 && k >= 0; k--) if (d < 0 ? S.c[k] > S.o[k] : S.c[k] < S.o[k]) { zb = d < 0 ? S.o[k] : S.l[k]; zt = d < 0 ? S.h[k] : S.o[k]; break; }
+            if (zt == null) break;
+            var ssl = d < 0 ? Infinity : -Infinity; for (k = Math.max(0, p - 40); k <= p; k++) ssl = d < 0 ? Math.min(ssl, S.l[k]) : Math.max(ssl, S.h[k]);
+            var e = { d: d, s: s, m: m, zt: zt, zb: zb, ext: ext, ssl: ssl };
+            ev.push(e); (S.smcByM[m] = S.smcByM[m] || []).push(e);
+            break;
+          }
+        }
+      }
+    }
+  }
+  /* first retrace into the entry zone that closes as a rejection candle, within 12 candles of the shift */
+  function smcSetups(S, i) {
+    var out = [];
+    for (var m = i - 1; m >= i - SMC.entryBars && m >= 0; m--) {
+      var L = S.smcByM && S.smcByM[m]; if (!L) continue;
+      for (var z = 0; z < L.length; z++) {
+        var e = L[z], d = e.d, A = S.atr[i], ok = true;
+        var hits = function (k) { return d < 0 ? S.h[k] >= e.zb && S.c[k] < S.o[k] && S.c[k] < e.zt : S.l[k] <= e.zt && S.c[k] > S.o[k] && S.c[k] > e.zb; };
+        for (var k = m + 1; k < i; k++) { if (d < 0 ? S.c[k] > e.ext : S.c[k] < e.ext) { ok = false; break; } if (hits(k)) { ok = false; break; } } /* invalidated, or the entry already came */
+        if (!ok || !hits(i) || (d < 0 ? S.h[i] >= e.ext : S.l[i] <= e.ext)) continue;
+        var sa = structStop(S, i, d, e.ext); if (!sa) continue;
+        var tr = d * (e.ssl - S.c[i]) / (sa * A); if (tr < SMC.minR) continue;
+        out.push({ s: "smc", d: d, stopA: sa, tpR: Math.min(SMC.maxR, tr) });
+      }
+    }
+    return out;
+  }
   function vpPrev(S, i) { var c = S.vpCur[i]; return c > 0 ? S.vp[c - 1] : null; }
   function alignBtc(S, B) { var m = new Int32Array(S.n).fill(-1), j = 0; for (var i = 0; i < S.n; i++) { while (j + 1 < B.n && B.t[j + 1] <= S.t[i]) j++; m[i] = B.t[j] === S.t[i] ? j : -1; } return m; }
 
@@ -192,6 +280,7 @@
     { id: "rsir", name: "RSI regime continuation", from: "Hilega Milega video", tpR: null, hk: "std", note: "RSI(9)'s 21-WMA stays above 50 (below for shorts) through a pullback in which RSI(9) dipped under 50; RSI(9) then crosses back over its WMA with a candle in the trend direction. Stop under the pullback low. Target just past the previous 20-bar high (the video's 'the high will break'), at least 1R." },
     { id: "sqz", name: "Squeeze breakout", from: "Bollinger squeeze (Hilega Milega video) + breakout", tpR: 2, hk: "std", note: "Bollinger bands were in their tightest 20% of recent widths within the last 3 candles; the candle closes outside the band with RSI(9) on the same side of 50 and volume at least 1.2x average. Stop just past the middle band. Target 2R." },
     { id: "sweep", name: "Liquidity sweep reversal", from: "Stop-hunt / swing failure pattern", tpR: null, hk: "rsi", note: "Price runs past the 20-bar high (low), where stops sit, but closes back inside with a candle against the run and a wick of at least half the candle. Fade it: stop just past the wick, target the middle of the 20-bar range (at least 1R)." },
+    { id: "smc", name: "Sweep + MSS + FVG", from: "SMC post (supply/demand, sweep, structure shift, FVG)", tpR: null, hk: "std", note: "Inside a higher-timeframe supply (demand) zone, price sweeps a swing high (low) and closes back, then breaks the swing low (high) within 8 candles. Enter on the first retrace into the fair value gap (or order block) that closes as a rejection candle. Stop past the swept extreme; target the low (high) the move started from, at least 1.5R." },
     { id: "tpb", name: "Higher-TF trend pullback", from: "Turtle pullback + Scalper trend filter", tpR: 2, hk: "std", note: "Next timeframe up is trending, price touches EMA20 with RSI cooled to 35-50, then a trigger candle." }
   ];
   var SID = {}; STRATS.forEach(function (s, k) { SID[s.id] = k; });
@@ -255,6 +344,7 @@
         if (c[i] < S.bbL[i] && S.r9[i] < 50) { sa = structStop(S, i, -1, mid); if (sa) out.push({ s: "sqz", d: -1, stopA: sa }); }
       }
     }
+    if (S.smcByM) smcSetups(S, i).forEach(function (x) { out.push(x); });
     /* liquidity sweep reversal */
     var rg = S.h[i] - S.l[i];
     if (rg > 0 && S.hi20[i] === S.hi20[i]) {
@@ -644,7 +734,7 @@
     var a = anchor(sig, S); if (!a || a.missed) return { rem: a && a.missed ? 0 : 1, tps: 0, ex: null, parts: [], missed: !!(a && a.missed) };
     return primeExit(S, a.from, sig.d, a.e, a.sl, sig.hold, S.n - 1);
   }
-  var CE = { lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
+  var CE = { SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
     simulate: simulate, features: features, fnames: fnames, NBASE: NBASE, buildRows: buildRows, fitLR: fitLR, fitPlatt: fitPlatt, fitPipeline: fitPipeline, predict: predict,
     evR: evR, breakEven: breakEven, explain: explain, stats: stats, walkForward: walkForward, take: take, liveSetups: liveSetups, settle: settle, WARM: WARM };
   if (typeof module !== "undefined" && module.exports) module.exports = CE; else root.CE = CE;

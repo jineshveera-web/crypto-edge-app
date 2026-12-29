@@ -15,6 +15,9 @@ WHAT IT DOES (v2)
     Value area reversion                (volume profile video: rejection at last period's value area edge, target POC)
     Squeeze breakout                    (Bollinger squeeze, then a close outside the band with volume)
     Liquidity sweep reversal            (price runs past the 20-bar high/low and snaps back: fade it)
+    Sweep + MSS + FVG                   (SMC post: in a higher-timeframe supply/demand zone, sweep of a swing high/low,
+                                         structure shift, entry on the retrace into the FVG/order block, target the
+                                         liquidity the move started from, at least 1.5R)
     RSI regime continuation             (Hilega Milega video: RSI(9) 21-WMA holds above/below 50 through a pullback,
                                          RSI(9) re-crosses its WMA; target just past the previous 20-bar high/low)
 
