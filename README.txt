@@ -1,4 +1,4 @@
-CRYPTO EDGE - crypto trade predictor (Netlify PWA)
+CRYPTO EDGE - crypto trade predictor (PWA on GitHub Pages)
 
 WHAT IT DOES (v2)
   Pick a timeframe in Settings: 4 hours (default), 1 day, or 1 hour.
@@ -56,8 +56,8 @@ THE HONESTY GATE
   real trend effect passed with calibrated probabilities. No look-ahead (checked bar by bar).
 
 DEPLOY
-  app.netlify.com -> Add new site -> Deploy manually -> drag the crypto-edge folder.
-  Open on your phone in Chrome -> menu -> Install app. Press Scan now (first scan ~1 min).
+  Hosted on GitHub Pages from this repository: https://jineshveera-web.github.io/crypto-edge-app/
+  Every push to main goes live within a minute or two. Open it on your phone in Chrome -> menu -> Install app.
 
 USE
   Signals: TAKE cards show confidence (chance target hits before stop), break-even, expected value,
