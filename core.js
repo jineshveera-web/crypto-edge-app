@@ -16,9 +16,9 @@
 
   /* Each base timeframe: two higher timeframes for context, lookbacks in bars, max hold in bars, history to load. */
   var TF = {
-    "1h": { id: "1h", ms: H, label: "1 hour", htf: [4 * H, D], hn: ["4h", "Daily"], sh: 24, lg: 168, rank: 720, hold: { std: 48, rsi: 24, trend: 240, prime: 240 }, days: 180, shN: "24h", lgN: "7d" },
-    "4h": { id: "4h", ms: 4 * H, label: "4 hours", htf: [D, 7 * D], hn: ["Daily", "Weekly"], sh: 6, lg: 42, rank: 180, hold: { std: 30, rsi: 12, trend: 120, prime: 120 }, days: 720, shN: "24h", lgN: "7d" },
-    "1d": { id: "1d", ms: D, label: "1 day", htf: [7 * D, 28 * D], hn: ["Weekly", "Monthly"], sh: 3, lg: 20, rank: 120, hold: { std: 20, rsi: 10, trend: 100, prime: 100 }, days: 1440, shN: "3d", lgN: "20d" }
+    "1h": { id: "1h", ms: H, label: "1 hour", htf: [4 * H, D], hn: ["4h", "Daily"], sh: 24, lg: 168, rank: 720, hold: { std: 48, rsi: 24, trend: 240, prime: 240, poc: 30 }, days: 180, shN: "24h", lgN: "7d" },
+    "4h": { id: "4h", ms: 4 * H, label: "4 hours", htf: [D, 7 * D], hn: ["Daily", "Weekly"], sh: 6, lg: 42, rank: 180, hold: { std: 30, rsi: 12, trend: 120, prime: 120, poc: 30 }, days: 720, shN: "24h", lgN: "7d" },
+    "1d": { id: "1d", ms: D, label: "1 day", htf: [7 * D, 28 * D], hn: ["Weekly", "Monthly"], sh: 3, lg: 20, rank: 120, hold: { std: 20, rsi: 10, trend: 100, prime: 100, poc: 30 }, days: 1440, shN: "3d", lgN: "20d" }
   };
 
   /* ------------------------------------------------------------------ indicators */
@@ -76,7 +76,7 @@
     S.e20 = ema(S.c, 20); S.e50 = ema(S.c, 50); S.e200 = ema(S.c, 200); S.rsi = rsi(S.c, 14); S.atr = atr(S.h, S.l, S.c, 14); S.vavg = sma(S.v, 20);
     var c20 = chan(S, 20), c10 = chan(S, 10); S.hi20 = c20.hi; S.lo20 = c20.lo; S.hi10 = c10.hi; S.lo10 = c10.lo;
     S.x1 = htf(S, T.htf[0], T.ms); S.x2 = htf(S, T.htf[1], T.ms);
-    primeInd(S); vpInd(S); hmInd(S); smcInd(S);
+    primeInd(S); vpInd(S); hmInd(S); smcInd(S); pocInd(S);
     ext = ext || {};
     S.fund = alignSeries(S, T.ms, ext.fund);
     /* funding averaged over the last 3 days of settlements */
@@ -168,6 +168,108 @@
     for (i = 0; i < n; i++) { var p = vpPeriod(S.t[i], S.ms); if (cur < 0 || per[cur].t !== p) { per.push({ t: p, a: i, b: i }); cur++; } else per[cur].b = i; S.vpCur[i] = cur; }
     per.forEach(function (q) { q.prof = profileOf(S, q.a, q.b); q.touch = Infinity; if (!q.prof) return; for (var j = q.b + 1; j < n; j++) if (S.l[j] <= q.prof.poc && S.h[j] >= q.prof.poc) { q.touch = j; break; } });
     S.vp = per;
+  }
+  /* ---- POC pullback (from the "POC pullback strategy spec") ----
+     Rolling profile of the 50 candles BEFORE the signal candle (t-50 .. t-1; candle t is never in its own profile), 50 bins.
+     Each candle's volume is spread over the bins its low-high range overlaps, in proportion to the overlap (a candle with
+     high == low puts it all in one bin). This approximates TradingView's profile, which uses lower-timeframe data.
+     POC = centre of the busiest bin (ties: the one nearest the last window close). Value area: grow from the POC bin, adding
+     the busier neighbour (both when equal, one side when the other is exhausted) until it holds 70% of the volume. */
+  var POC = { profileBars: 50, bins: 50, va: 0.7, pullback: 10, stopLook: 3, stopBuf: 0.25, minRisk: 0.5, maxRisk: 2.5, minTp1R: 0.5, minTp2R: 1.5, tp1Share: 0.5, be: false, hold: 30, demandBand: 0.5, swing: 2 };
+  function pocProfile(S, a, b) {
+    var B = POC.bins, lo = Infinity, hi = -Infinity, il = -1, ih = -1, i, k;
+    for (i = a; i <= b; i++) { if (S.l[i] <= lo) { lo = S.l[i]; il = i; } if (S.h[i] >= hi) { hi = S.h[i]; ih = i; } }
+    if (!(hi > lo)) return null;
+    var w = (hi - lo) / B, vol = new Float64Array(B), tot = 0;
+    function edge(q) { return q >= B ? hi : lo + q * w; }
+    for (i = a; i <= b; i++) {
+      var v = S.v[i] > 0 ? S.v[i] : 0, l = S.l[i], h = S.h[i]; if (!v) continue;
+      tot += v;
+      var k0 = Math.max(0, Math.min(B - 1, Math.floor((l - lo) / w))), k1 = Math.max(0, Math.min(B - 1, Math.floor((h - lo) / w)));
+      if (h <= l || k0 === k1) { vol[k0] += v; continue; }
+      var got = 0, last = -1;
+      for (k = k0; k <= k1; k++) { var ov = Math.min(h, edge(k + 1)) - Math.max(l, edge(k)); if (ov > 0) { var add = v * ov / (h - l); vol[k] += add; got += add; last = k; } }
+      if (last >= 0) vol[last] += v - got; /* floating-point remainder: keeps the volume exactly conserved */
+    }
+    if (!(tot > 0)) return null;
+    var pk = 0, lc = S.c[b];
+    for (k = 1; k < B; k++) if (vol[k] > vol[pk] || (vol[k] === vol[pk] && Math.abs(lo + (k + 0.5) * w - lc) < Math.abs(lo + (pk + 0.5) * w - lc))) pk = k;
+    var acc = vol[pk], up = pk, dn = pk;
+    while (acc < POC.va * tot - 1e-9 * tot) {
+      var u = up < B - 1 ? vol[up + 1] : -1, d = dn > 0 ? vol[dn - 1] : -1;
+      if (u < 0 && d < 0) break;
+      if (u > d) { up++; acc += u; } else if (d > u) { dn--; acc += d; } else { up++; dn--; acc += u + d; }
+    }
+    return { poc: lo + (pk + 0.5) * w, vah: edge(up + 1), val: edge(dn), lo: lo, hi: hi, il: il, ih: ih, vol: vol, tot: tot, acc: acc };
+  }
+  function pocInd(S) {
+    var n = S.n, N = POC.profileBars; S.pocP = new Array(n);
+    for (var i = N; i < n; i++) { var P = pocProfile(S, i - N, i - 1); if (P) { delete P.vol; S.pocP[i] = P; } }
+  }
+  /* Levels of a POC pullback on closed candle i for side d, or null. Uses only candles up to i (the profile only up to i-1).
+     Risk and targets are measured from the signal close; the trade itself is re-anchored to the real fill like every strategy. */
+  function pocLevels(S, i, d) {
+    var P = S.pocP && S.pocP[i], A = S.atr[i], c = S.c, k; if (!P || !(A > 0) || i < 200 + POC.profileBars) return null;
+    var trend = d > 0 ? S.e50[i] > S.e200[i] && c[i] > S.e200[i] : S.e50[i] < S.e200[i] && c[i] < S.e200[i]; if (!trend) return null;
+    if (d > 0 ? !(P.il < P.ih) : !(P.ih < P.il)) return null; /* window was an up-leg (down-leg for shorts) */
+    var reached = -1; for (k = i - 1; k >= i - POC.pullback; k--) if (d > 0 ? S.h[k] >= P.vah : S.l[k] <= P.val) { reached = k; break; }
+    if (reached < 0) return null; /* pulled back from the value-area edge */
+    if (d > 0 ? !(S.l[i] <= P.poc && c[i] > P.poc) : !(S.h[i] >= P.poc && c[i] < P.poc)) return null; /* touch and hold */
+    if (d * (c[i] - S.o[i]) <= 0) return null; /* trigger candle */
+    if (d > 0 ? !(S.l[i] > P.val) : !(S.h[i] < P.vah)) return null; /* value held */
+    var ext = d > 0 ? Infinity : -Infinity; for (k = i - POC.stopLook + 1; k <= i; k++) ext = d > 0 ? Math.min(ext, S.l[k]) : Math.max(ext, S.h[k]);
+    return { P: P, A: A, reached: reached, stop: ext - d * POC.stopBuf * A, tp1: d > 0 ? P.vah : P.val, tp2: d > 0 ? P.hi : P.lo };
+  }
+  /* Variant B: the lowest swing low (highest swing high) of the window within 0.5 ATR of the POC. Swing = beyond the 2
+     candles each side; only candles up to i-3 qualify, so both right-hand neighbours closed before the signal. */
+  function pocSwing(S, i, d, P, A) {
+    var N = POC.profileBars, w = POC.swing, best = null;
+    for (var j = Math.max(w, i - N); j <= i - 3; j++) {
+      var x = d > 0 ? S.l[j] : S.h[j], ok = true;
+      for (var q = 1; q <= w && ok; q++) if (d > 0 ? !(x < S.l[j - q] && x < S.l[j + q]) : !(x > S.h[j - q] && x > S.h[j + q])) ok = false;
+      if (!ok || Math.abs(x - P.poc) > POC.demandBand * A) continue;
+      if (best == null || (d > 0 ? x < best : x > best)) best = x;
+    }
+    return best;
+  }
+  function pocSetups(S, i) {
+    var out = [];
+    for (var d = -1; d <= 1; d += 2) {
+      var L = pocLevels(S, i, d); if (!L) continue;
+      var mk = function (id, stopPx) {
+        var c = S.c[i], risk = d * (c - stopPx); if (risk < POC.minRisk * L.A || risk > POC.maxRisk * L.A) return;
+        var r1 = d * (L.tp1 - c) / risk, r2 = d * (L.tp2 - c) / risk; if (r1 < POC.minTp1R || r2 < POC.minTp2R) return;
+        out.push({ s: id, d: d, stopA: risk / L.A, tpR: r2, tp1R: r1 });
+      };
+      mk("poc", L.stop);
+      var sw = pocSwing(S, i, d, L.P, L.A);
+      if (sw != null) { var s2 = sw - d * POC.stopBuf * L.A; mk("pocd", d > 0 ? Math.min(L.stop, s2) : Math.max(L.stop, s2)); }
+    }
+    return out;
+  }
+  /* Two-part exit: TP1 closes half, the rest runs to TP2 under the same stop (or at entry if POC.be). Stop is checked first
+     on every candle; a candle that opens past a level fills at its open. Time exit at the close of the 30th candle. */
+  function halfExit(S, from, d, e, sl, tp1, tp2, hold, upto) {
+    var rem = 1, got = 0, tps = 0, parts = [], end = upto != null ? Math.min(upto, S.n - 1) : S.n - 1, j, stop = sl;
+    function part(px, fr, why) { if (fr <= 0) return; got += fr * px; rem -= fr; parts.push({ j: j, t: S.t[j], fr: +fr.toFixed(6), px: px, why: why }); }
+    function done(px, why) { part(px, rem, why); return { ex: got, why: (tps ? "TP1 then " : "") + why, j: j, tps: tps, rem: 0, parts: parts }; }
+    function tp1Hit(px) { part(px, POC.tp1Share, "TP1"); tps = 1; }
+    var sw = function () { return tps && POC.be ? "BE" : "SL"; };
+    for (j = from; j <= end && j < from + hold; j++) {
+      var nb = stop; /* a stop moved on this candle starts counting on the next one */
+      if (j > from) {
+        if (d > 0 ? S.o[j] <= stop : S.o[j] >= stop) return done(S.o[j], sw());
+        if (!tps && (d > 0 ? S.o[j] >= tp1 : S.o[j] <= tp1)) { tp1Hit(S.o[j]); if (POC.be) nb = e; }
+        if (tps && (d > 0 ? S.o[j] >= tp2 : S.o[j] <= tp2)) return done(S.o[j], "TP2");
+      }
+      if (d > 0 ? S.l[j] <= stop : S.h[j] >= stop) return done(stop, sw());
+      if (!tps && (d > 0 ? S.h[j] >= tp1 : S.l[j] <= tp1)) { tp1Hit(tp1); if (POC.be) nb = e; }
+      if (tps && (d > 0 ? S.h[j] >= tp2 : S.l[j] <= tp2)) return done(tp2, "TP2");
+      stop = nb;
+    }
+    if (upto != null && j <= from + hold - 1) return { ex: null, why: "open", j: end, tps: tps, rem: rem, got: got, parts: parts };
+    if (from + hold - 1 < S.n) { j = from + hold - 1; return done(S.c[j], "TIME"); }
+    return null;
   }
   /* ---- RSI regime (from the "Hilega Milega" video): RSI(9), its 3-EMA and its 21-WMA. Bollinger bandwidth for squeezes. */
   function wma(a, n) { var o = new Float64Array(a.length).fill(NaN), den = n * (n + 1) / 2; for (var i = n - 1; i < a.length; i++) { var s = 0, ok = true; for (var k = 0; k < n; k++) { var v = a[i - k]; if (v !== v) { ok = false; break; } s += v * (n - k); } if (ok) o[i] = s / den; } return o; }
@@ -281,6 +383,8 @@
     { id: "sqz", name: "Squeeze breakout", from: "Bollinger squeeze (Hilega Milega video) + breakout", tpR: 2, hk: "std", note: "Bollinger bands were in their tightest 20% of recent widths within the last 3 candles; the candle closes outside the band with RSI(9) on the same side of 50 and volume at least 1.2x average. Stop just past the middle band. Target 2R." },
     { id: "sweep", name: "Liquidity sweep reversal", from: "Stop-hunt / swing failure pattern", tpR: null, hk: "rsi", note: "Price runs past the 20-bar high (low), where stops sit, but closes back inside with a candle against the run and a wick of at least half the candle. Fade it: stop just past the wick, target the middle of the 20-bar range (at least 1R)." },
     { id: "smc", name: "Sweep + MSS + FVG", from: "SMC post (supply/demand, sweep, structure shift, FVG)", tpR: null, hk: "std", note: "Inside a higher-timeframe supply (demand) zone, price sweeps a swing high (low) and closes back, then breaks the swing low (high) within 8 candles. Enter on the first retrace into the fair value gap (or order block) that closes as a rejection candle. Stop past the swept extreme; target the low (high) the move started from, at least 1.5R." },
+    { id: "poc", name: "POC pullback", from: "Volume profile spec (POC pullback)", tpR: null, hk: "poc", exit: "half", note: "In a trend (EMA50 above EMA200, close above EMA200), the last 50 candles were an up-leg and price traded at the value-area high within the last 10 candles. The candle dips to the 50-candle point of control, closes back above it as an up-candle and stays above the value-area low. Stop 0.25 ATR under the lowest low of the last 3 candles. Half off at the value-area high, rest at the 50-candle high; close anything left after 30 candles. Shorts mirror it. The profile is built from candle ranges, not lower-timeframe data." },
+    { id: "pocd", name: "POC pullback + demand", from: "Volume profile spec, variant B", tpR: null, hk: "poc", exit: "half", note: "Same setup, but only when a swing low (high for shorts) of the last 50 candles sits at the point of control (within 0.5 ATR). Stop goes under that swing low if it is lower than the normal stop." },
     { id: "tpb", name: "Higher-TF trend pullback", from: "Turtle pullback + Scalper trend filter", tpR: 2, hk: "std", note: "Next timeframe up is trending, price touches EMA20 with RSI cooled to 35-50, then a trigger candle." }
   ];
   var SID = {}; STRATS.forEach(function (s, k) { SID[s.id] = k; });
@@ -345,6 +449,7 @@
       }
     }
     if (S.smcByM) smcSetups(S, i).forEach(function (x) { out.push(x); });
+    if (S.pocP) pocSetups(S, i).forEach(function (x) { out.push(x); });
     /* liquidity sweep reversal */
     var rg = S.h[i] - S.l[i];
     if (rg > 0 && S.hi20[i] === S.hi20[i]) {
@@ -403,8 +508,9 @@
 
   /* ------------------------------------------------------------------ outcome */
   /* Bar-by-bar exit check from bar `from` (entry bar). Fixed target: stop checked before target. Trailing: stop = max(initial, 10-bar low). */
-  function walkExit(S, from, d, e, sl, tp, hold, kind) {
+  function walkExit(S, from, d, e, sl, tp, hold, kind, tp1) {
     if (kind === "prime") return primeExit(S, from, d, e, sl, hold);
+    if (kind === "half") return halfExit(S, from, d, e, sl, tp1, tp, hold);
     for (var j = from; j < S.n && j < from + hold; j++) {
       var lvl = sl; if (tp == null && !isNaN(S.lo10[j])) lvl = d > 0 ? Math.max(sl, S.lo10[j]) : Math.min(sl, S.hi10[j]);
       if (j > from) {
@@ -417,31 +523,32 @@
     if (from + hold - 1 < S.n) { j = from + hold - 1; return { ex: S.c[j], why: "TIME", j: j }; }
     return null;
   }
-  function simulate(S, i, d, s, stopA, costPct, tpRo, mode, holdO) {
+  function simulate(S, i, d, s, stopA, costPct, tpRo, mode, holdO, tp1Ro) {
     var fl = fillAt(S, i, d, mode); if (!fl) return null; if (fl.missed) return { missed: true, xi: i + 1 };
     var j0 = fl.j || i + 1;
     var st = STRATS[SID[s]], tR = tpRo || st.tpR, e = fl.e, dist = stopA * S.atr[i], sl = e - d * dist, tp = tR ? e + d * tR * dist : null, costR = costPct / 100 * e / dist;
-    var x = walkExit(S, j0, d, e, sl, tp, holdO || holdOf(S, s), st.exit);
-    if (!x) return { entry: e, sl: sl, tp: tp, dist: dist, costR: costR, why: "open", xi: S.n - 1, y: null };
+    var tp1 = st.exit === "half" && tp1Ro ? e + d * tp1Ro * dist : null;
+    var x = walkExit(S, j0, d, e, sl, tp, holdO || holdOf(S, s), st.exit, tp1);
+    if (!x) return { entry: e, sl: sl, tp: tp, tp1: tp1, dist: dist, costR: costR, why: "open", xi: S.n - 1, y: null };
     var carry = carryWindow(S, d, e, dist, S.t[j0], S.t[x.j] + S.ms, remFromParts(S, x.parts));
     var R = d * (x.ex - e) / dist - costR - carry;
-    return { entry: e, sl: sl, tp: tp, dist: dist, costR: costR, carryR: carry, parts: x.parts, why: x.why, tps: x.tps, xi: x.j, xt: S.t[x.j] + S.ms, R: R, y: tp != null ? (x.why === "TP" ? 1 : 0) : (R > 0 ? 1 : 0) };
+    return { entry: e, sl: sl, tp: tp, tp1: tp1, dist: dist, costR: costR, carryR: carry, parts: x.parts, why: x.why, tps: x.tps, xi: x.j, xt: S.t[x.j] + S.ms, R: R, y: tp != null && st.exit !== "half" ? (x.why === "TP" ? 1 : 0) : (R > 0 ? 1 : 0) };
   }
 
   /* ------------------------------------------------------------------ features */
-  var NBASE = 32, NF = NBASE + STRATS.length;
+  var NBASE = 39, NF = NBASE + STRATS.length;
   function fnames(tf) {
     var T = TF[tf || "1h"];
     return ["Trend (EMA20-50)", "Distance from EMA200", "EMA50 slope", T.hn[0] + " trend", T.hn[1] + " trend", "BTC " + T.hn[0].toLowerCase() + " trend", "BTC last " + T.shN, "RSI room",
       "Volatility (ATR %)", "Volatility vs recent", "Volume vs average", "Stretch from EMA20", "Signal candle", "Last " + T.shN + " move", "Last " + T.lgN + " move",
-      "Cost vs stop", "Stop width", "Long side", "Funding rate (crowding)", "Funding, 3-day average", "Open interest change " + T.shN, "Open interest change " + T.lgN, "Open interest backs the move", "Position vs last value area", "Inside last value area", "Distance from developing POC", "Room to nearest naked POC", "Value area width", "Bollinger squeeze (width vs recent)", "RSI(9) regime (21-WMA vs 50)", "Other strategies agreeing (last 3 candles)", "Other strategies disagreeing (last 3 candles)"]
+      "Cost vs stop", "Stop width", "Long side", "Funding rate (crowding)", "Funding, 3-day average", "Open interest change " + T.shN, "Open interest change " + T.lgN, "Open interest backs the move", "Position vs last value area", "Inside last value area", "Distance from developing POC", "Room to nearest naked POC", "Value area width", "Bollinger squeeze (width vs recent)", "RSI(9) regime (21-WMA vs 50)", "Other strategies agreeing (last 3 candles)", "Other strategies disagreeing (last 3 candles)", "POC pullback: distance from POC", "POC pullback: value-area width", "POC pullback: POC position in range", "POC pullback: trigger volume", "POC pullback: risk in ATR", "POC pullback: reward to TP2", "POC pullback: candles since value-area edge"]
       .concat(STRATS.map(function (s) { return "Strategy: " + s.name; }));
   }
   function clip(x, a) { return x > a ? a : x < -a ? -a : (x === x ? x : 0); }
   /* Confluence: distinct OTHER strategies that fired on this coin in the last 3 candles, same / opposite direction. */
   function confAt(S, i, d, s, strats, cache) {
     var same = {}, opp = {};
-    for (var k = Math.max(WARM, i - 2); k <= i; k++) { var L = cache && cache[k] || setupsAt(S, k, strats); if (cache) cache[k] = L; L.forEach(function (u) { if (u.s === s) return; if (u.d === d) same[u.s] = 1; else opp[u.s] = 1; }); }
+    for (var k = Math.max(WARM, i - 2); k <= i; k++) { var L = cache && cache[k] || setupsAt(S, k, strats); if (cache) cache[k] = L; L.forEach(function (u) { var fu = u.s === "pocd" ? "poc" : u.s; if (fu === (s === "pocd" ? "poc" : s)) return; if (u.d === d) same[fu] = 1; else opp[fu] = 1; }); } /* the two POC variants count as one strategy */
     return { same: Object.keys(same).length, opp: Object.keys(opp).length };
   }
   function features(S, i, d, s, stopA, costR, B, bm, conf) {
@@ -489,6 +596,15 @@
     if (S.r9w && S.r9w[i] === S.r9w[i]) f[29] = clip(d * (S.r9w[i] - 50) / 10, 5);
     if (!conf) conf = confAt(S, i, d, s, null, null);
     f[30] = Math.min(4, conf.same); f[31] = Math.min(4, conf.opp);
+    /* POC pullback features: only for the two POC strategies, 0 for the rest */
+    if (s === "poc" || s === "pocd") {
+      var PL = pocLevels(S, i, d);
+      if (PL) {
+        var PP = PL.P, pos = (PP.poc - PP.lo) / (PP.hi - PP.lo), vm = 0; for (var vq = i - 20; vq < i; vq++) vm += S.v[vq]; vm /= 20;
+        f[32] = clip(Math.abs(c[i] - PP.poc) / A, 5); f[33] = clip((PP.vah - PP.val) / c[i] * 100, 30); f[34] = d > 0 ? pos : 1 - pos;
+        f[35] = vm > 0 ? clip(S.v[i] / vm, 6) : 1; f[36] = stopA; f[37] = clip(d * (PL.tp2 - c[i]) / (stopA * A), 12); f[38] = i - PL.reached;
+      }
+    }
     f[NBASE + SID[s]] = 1;
     return f;
   }
@@ -504,7 +620,8 @@
           var u = list[z];
           if (busy[u.s] != null && i < busy[u.s]) continue; /* the bar an old trade exits on may open the next (Prime flips) */
           var kb = knobs(cfg, u.s), st0 = STRATS[SID[u.s]], tR0 = u.tpR || st0.tpR, sA = u.stopA * kb.stopK, tRk = tR0 ? Math.max(0.5, tR0 * kb.tpK * u.stopA / sA) : null;
-          var o = simulate(S, i, u.d, u.s, sA, costPct, tRk, kb.entryMode, Math.max(2, Math.round(holdOf(S, u.s) * kb.holdK))); if (!o) continue;
+          var t1k = u.tp1R ? Math.min(tRk, Math.max(0.25, u.tp1R * kb.tpK * u.stopA / sA)) : null;
+          var o = simulate(S, i, u.d, u.s, sA, costPct, tRk, kb.entryMode, Math.max(2, Math.round(holdOf(S, u.s) * kb.holdK)), t1k); if (!o) continue;
           if (o.missed) { missed++; continue; } /* limit order never filled: no trade */
           filled++;
           if (o.costR > 0.6) continue;
@@ -652,12 +769,13 @@
         if (i + 1 <= last) { var fl = fillAt(S, i, u.d, cfg.entryMode); if (fl.missed) return; entry = fl.e; } /* the fill already happened: use it */
         else { entry = S.c[i]; est = !lim; } /* not yet: limit price = this close; market fills at the next open (estimated) */
         var tR0 = u.tpR || st.tpR, tR = tR0 ? Math.max(0.5, tR0 * kb.tpK * u.stopA / sA) : null, sl = entry - u.d * dist, tp = tR ? entry + u.d * tR * dist : null, costR = costPct / 100 * entry / dist, hold = Math.max(2, Math.round(holdOf(S, u.s) * kb.holdK));
-        if (i + 1 <= last && walkExit(S, i + 1, u.d, entry, sl, tp, hold, st.exit)) return; /* already exited */
+        var t1R = u.tp1R && tR ? Math.min(tR, Math.max(0.25, u.tp1R * kb.tpK * u.stopA / sA)) : null, tp1 = t1R ? entry + u.d * t1R * dist : null;
+        if (i + 1 <= last && walkExit(S, i + 1, u.d, entry, sl, tp, hold, st.exit, tp1)) return; /* already exited */
         if (Math.abs(now - entry) > 0.35 * S.atr[last]) return;
         var f = features(S, i, u.d, u.s, sA, costR, B, bm, confAt(S, i, u.d, u.s, cfg.strats, null)); if (!f) return;
         var tps = st.exit === "prime" ? PR.tpA.map(function (a) { return entry + u.d * a * dist / PR.stopA; }) : null;
         var trail = tp == null && !tps ? (u.d > 0 ? Math.max(sl, S.lo10[last] || sl) : Math.min(sl, S.hi10[last] || sl)) : null;
-        out.push({ sym: C.sym, s: u.s, d: u.d, i: i, t: S.t[i] + S.ms, entry: entry, sl: sl, tp: tp, trail: trail, tps: tps, kind: st.exit || (tp == null ? "trail" : "fixed"), mode: lim ? "limit" : "market", estimated: est, dist: dist, costR: costR, tpR: tR, hold: hold, f: f, price: now, age: last - i });
+        out.push({ sym: C.sym, s: u.s, d: u.d, i: i, t: S.t[i] + S.ms, entry: entry, sl: sl, tp: tp, trail: trail, tps: tps, kind: st.exit || (tp == null ? "trail" : "fixed"), mode: lim ? "limit" : "market", estimated: est, dist: dist, costR: costR, tpR: tR, tp1: tp1, tp1R: t1R, hold: hold, f: f, price: now, age: last - i });
       });
     }
     return out;
@@ -673,16 +791,17 @@
     else e = S.o[from];
     var dist = sig.dist, shift = e - sig.entry, sl = sig.fixedEntry ? sig.sl : e - d * dist;
     var tp = sig.tp == null ? null : sig.fixedEntry ? sig.tp : sig.tpR ? e + d * sig.tpR * dist : sig.tp + shift;
-    return { e: e, sl: sl, tp: tp, from: from };
+    var tp1 = sig.tp1 == null ? null : sig.fixedEntry ? sig.tp1 : sig.tp1R ? e + d * sig.tp1R * dist : sig.tp1 + shift;
+    return { e: e, sl: sl, tp: tp, tp1: tp1, from: from };
   }
   /* settle a recorded call with the backtest's rules; R is net of fees, slippage and funding */
   function settle(sig, S) {
     var a = anchor(sig, S); if (!a) return null;
     if (a.missed) return { missed: true, why: "MISSED", exit: null, xt: S.t[a.from] + S.ms, R: 0, entry: null };
     var kind = sig.s && STRATS[SID[sig.s]] ? STRATS[SID[sig.s]].exit : null;
-    var x = walkExit(S, a.from, sig.d, a.e, a.sl, a.tp, sig.hold, kind); if (!x) return null;
+    var x = walkExit(S, a.from, sig.d, a.e, a.sl, a.tp, sig.hold, kind, a.tp1); if (!x) return null;
     var carry = carryWindow(S, sig.d, a.e, sig.dist, S.t[a.from], S.t[x.j] + S.ms, remFromParts(S, x.parts));
-    return { why: x.why, exit: x.ex, xt: S.t[x.j] + S.ms, entry: a.e, sl: a.sl, tp: a.tp, parts: x.parts || null, carryR: carry, R: sig.d * (x.ex - a.e) / sig.dist - (sig.costR || 0) - carry };
+    return { why: x.why, exit: x.ex, xt: S.t[x.j] + S.ms, entry: a.e, sl: a.sl, tp: a.tp, tp1: a.tp1, parts: x.parts || null, carryR: carry, R: sig.d * (x.ex - a.e) / sig.dist - (sig.costR || 0) - carry };
   }
 
   /* ---- Lab: entry/exit variants, each tested walk-forward on unseen data, compared per strategy with the current setting.
@@ -734,7 +853,14 @@
     var a = anchor(sig, S); if (!a || a.missed) return { rem: a && a.missed ? 0 : 1, tps: 0, ex: null, parts: [], missed: !!(a && a.missed) };
     return primeExit(S, a.from, sig.d, a.e, a.sl, sig.hold, S.n - 1);
   }
-  var CE = { SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
+  /* Same for any strategy with partial exits (Prime Swing, POC pullback). */
+  function partsNow(sig, S) {
+    var kind = sig.s && STRATS[SID[sig.s]] ? STRATS[SID[sig.s]].exit : "prime";
+    if (kind !== "half") return primeNow(sig, S);
+    var a = anchor(sig, S); if (!a || a.missed) return { rem: a && a.missed ? 0 : 1, tps: 0, ex: null, parts: [], missed: !!(a && a.missed) };
+    return halfExit(S, a.from, sig.d, a.e, a.sl, a.tp1, a.tp, sig.hold, S.n - 1);
+  }
+  var CE = { POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
     simulate: simulate, features: features, fnames: fnames, NBASE: NBASE, buildRows: buildRows, fitLR: fitLR, fitPlatt: fitPlatt, fitPipeline: fitPipeline, predict: predict,
     evR: evR, breakEven: breakEven, explain: explain, stats: stats, walkForward: walkForward, take: take, liveSetups: liveSetups, settle: settle, WARM: WARM };
   if (typeof module !== "undefined" && module.exports) module.exports = CE; else root.CE = CE;
