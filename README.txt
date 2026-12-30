@@ -18,6 +18,9 @@ WHAT IT DOES (v2)
     Sweep + MSS + FVG                   (SMC post: in a higher-timeframe supply/demand zone, sweep of a swing high/low,
                                          structure shift, entry on the retrace into the FVG/order block, target the
                                          liquidity the move started from, at least 1.5R)
+    Liquidity pivot                     (liquidity pivot video: fast run of 2+ ATR into a level that turned price before,
+                                         rejection wick, enter when a later candle closes beyond it; stop past the
+                                         extreme, target where the run started)
     POC pullback (+ demand variant)     (volume profile spec: in a trend, dip to the 50-candle point of control and close
                                          back above/below it; half off at the value-area edge, rest at the 50-candle
                                          high/low, 30-candle time exit. Variant: only with a swing low/high at the POC.

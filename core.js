@@ -76,7 +76,7 @@
     S.e20 = ema(S.c, 20); S.e50 = ema(S.c, 50); S.e200 = ema(S.c, 200); S.rsi = rsi(S.c, 14); S.atr = atr(S.h, S.l, S.c, 14); S.vavg = sma(S.v, 20);
     var c20 = chan(S, 20), c10 = chan(S, 10); S.hi20 = c20.hi; S.lo20 = c20.lo; S.hi10 = c10.hi; S.lo10 = c10.lo;
     S.x1 = htf(S, T.htf[0], T.ms); S.x2 = htf(S, T.htf[1], T.ms);
-    primeInd(S); vpInd(S); hmInd(S); smcInd(S); pocInd(S);
+    primeInd(S); vpInd(S); hmInd(S); smcInd(S); pocInd(S); lpvInd(S);
     ext = ext || {};
     S.fund = alignSeries(S, T.ms, ext.fund);
     /* funding averaged over the last 3 days of settlements */
@@ -271,6 +271,61 @@
     if (from + hold - 1 < S.n) { j = from + hold - 1; return done(S.c[j], "TIME"); }
     return null;
   }
+  /* ---- Liquidity pivot (from the "liquidity pivot" video) ----
+     A fast run (at least 2 ATR within 3 candles) into a level price has already turned at (2+ swing lows/highs within
+     0.3 ATR in the last 100 candles), a rejection candle with a wick of at least half its range, then confirmation: the
+     first later candle (within 3) that closes beyond the rejection candle. Enter on that close; stop past the extreme;
+     target where the run started, at least 1.5R. Swing points count only once confirmed (2 candles each side). */
+  var LPV = { run: 2, runBars: 3, look: 100, tol: 0.3, past: 0.5, tag: 0.25, wick: 0.5, confBars: 3, minR: 1.5, maxR: 6 };
+  function lpvInd(S) {
+    var n = S.n, ph = new Int8Array(n), pl = new Int8Array(n), k, q;
+    for (k = 2; k < n - 2; k++) {
+      var isH = true, isL = true;
+      for (q = k - 2; q <= k + 2; q++) { if (q === k) continue; if (S.h[q] >= S.h[k] && (q > k || S.h[q] > S.h[k])) isH = false; if (S.l[q] <= S.l[k] && (q > k || S.l[q] < S.l[k])) isL = false; }
+      if (isH) ph[k] = 1; if (isL) pl[k] = 1;
+    }
+    S.lpH = ph; S.lpL = pl;
+  }
+  /* a level that has turned price at least twice, which candle r tagged or poked through; null if none */
+  function lpvLevel(S, r, d, A) {
+    var x = d > 0 ? S.l[r] : S.h[r], piv = d > 0 ? S.lpL : S.lpH, a = Math.max(2, r - LPV.look), best = null;
+    for (var k = r - 3; k >= a; k--) {
+      if (!piv[k]) continue;
+      var L = d > 0 ? S.l[k] : S.h[k];
+      if (d > 0 ? !(x <= L + LPV.tag * A && x >= L - LPV.past * A) : !(x >= L - LPV.tag * A && x <= L + LPV.past * A)) continue;
+      var touches = 0;
+      for (var j = r - 3; j >= a; j--) if (piv[j] && Math.abs((d > 0 ? S.l[j] : S.h[j]) - L) <= LPV.tol * A) touches++;
+      if (touches >= 2) { best = L; break; }
+    }
+    return best;
+  }
+  function lpvSetups(S, i) {
+    var out = [], c = S.c, k;
+    for (var d = -1; d <= 1; d += 2) {
+      for (var r = i - 1; r >= i - LPV.confBars && r >= LPV.look; r--) {
+        var A = S.atr[r], rg = S.h[r] - S.l[r]; if (!(A > 0) || !(rg > 0)) continue;
+        /* rejection candle: long wick against the run */
+        var wick = d > 0 ? Math.min(S.o[r], c[r]) - S.l[r] : S.h[r] - Math.max(S.o[r], c[r]);
+        if (wick < LPV.wick * rg) continue;
+        /* the run into it: at least 2 ATR from the start of the last 3 candles to the extreme */
+        var start = d > 0 ? -Infinity : Infinity;
+        for (k = r - LPV.runBars; k <= r; k++) start = d > 0 ? Math.max(start, S.h[k]) : Math.min(start, S.l[k]);
+        var ext = d > 0 ? S.l[r] : S.h[r];
+        if (d * (start - ext) < LPV.run * A) continue;
+        /* the extreme still holds, and candle i is the first to close beyond the rejection candle */
+        var ok = true;
+        for (k = r + 1; k <= i && ok; k++) if (d > 0 ? S.l[k] < ext : S.h[k] > ext) ok = false;
+        for (k = r + 1; k < i && ok; k++) if (d > 0 ? c[k] > S.h[r] : c[k] < S.l[r]) ok = false;
+        if (!ok || !(d > 0 ? c[i] > S.h[r] : c[i] < S.l[r])) continue;
+        if (lpvLevel(S, r, d, A) == null) continue;
+        var sa = structStop(S, i, d, ext); if (!sa) continue;
+        var tr = d * (start - c[i]) / (sa * S.atr[i]);
+        if (tr >= LPV.minR) out.push({ s: "lpv", d: d, stopA: sa, tpR: Math.min(LPV.maxR, tr) });
+        break;
+      }
+    }
+    return out;
+  }
   /* ---- RSI regime (from the "Hilega Milega" video): RSI(9), its 3-EMA and its 21-WMA. Bollinger bandwidth for squeezes. */
   function wma(a, n) { var o = new Float64Array(a.length).fill(NaN), den = n * (n + 1) / 2; for (var i = n - 1; i < a.length; i++) { var s = 0, ok = true; for (var k = 0; k < n; k++) { var v = a[i - k]; if (v !== v) { ok = false; break; } s += v * (n - k); } if (ok) o[i] = s / den; } return o; }
   function hmInd(S) {
@@ -385,6 +440,7 @@
     { id: "smc", name: "Sweep + MSS + FVG", from: "SMC post (supply/demand, sweep, structure shift, FVG)", tpR: null, hk: "std", note: "Inside a higher-timeframe supply (demand) zone, price sweeps a swing high (low) and closes back, then breaks the swing low (high) within 8 candles. Enter on the first retrace into the fair value gap (or order block) that closes as a rejection candle. Stop past the swept extreme; target the low (high) the move started from, at least 1.5R." },
     { id: "poc", name: "POC pullback", from: "Volume profile spec (POC pullback)", tpR: null, hk: "poc", exit: "half", note: "In a trend (EMA50 above EMA200, close above EMA200), the last 50 candles were an up-leg and price traded at the value-area high within the last 10 candles. The candle dips to the 50-candle point of control, closes back above it as an up-candle and stays above the value-area low. Stop 0.25 ATR under the lowest low of the last 3 candles. Half off at the value-area high, rest at the 50-candle high; close anything left after 30 candles. Shorts mirror it. The profile is built from candle ranges, not lower-timeframe data." },
     { id: "pocd", name: "POC pullback + demand", from: "Volume profile spec, variant B", tpR: null, hk: "poc", exit: "half", note: "Same setup, but only when a swing low (high for shorts) of the last 50 candles sits at the point of control (within 0.5 ATR). Stop goes under that swing low if it is lower than the normal stop." },
+    { id: "lpv", name: "Liquidity pivot", from: "Liquidity pivot video (Doug)", tpR: null, hk: "std", note: "A fast run (at least 2 ATR within 3 candles) into a level price has turned at before (2 or more swing lows or highs within 0.3 ATR in the last 100 candles). A rejection candle with a wick of at least half its range, then the first later candle (within 3) that closes beyond it confirms. Stop just past the extreme; target where the run started, at least 1.5R. The older Liquidity sweep reversal enters on the sweep candle itself, with no speed, level or confirmation rule." },
     { id: "tpb", name: "Higher-TF trend pullback", from: "Turtle pullback + Scalper trend filter", tpR: 2, hk: "std", note: "Next timeframe up is trending, price touches EMA20 with RSI cooled to 35-50, then a trigger candle." }
   ];
   var SID = {}; STRATS.forEach(function (s, k) { SID[s.id] = k; });
@@ -450,6 +506,7 @@
     }
     if (S.smcByM) smcSetups(S, i).forEach(function (x) { out.push(x); });
     if (S.pocP) pocSetups(S, i).forEach(function (x) { out.push(x); });
+    if (S.lpL) lpvSetups(S, i).forEach(function (x) { out.push(x); });
     /* liquidity sweep reversal */
     var rg = S.h[i] - S.l[i];
     if (rg > 0 && S.hi20[i] === S.hi20[i]) {
@@ -860,7 +917,7 @@
     var a = anchor(sig, S); if (!a || a.missed) return { rem: a && a.missed ? 0 : 1, tps: 0, ex: null, parts: [], missed: !!(a && a.missed) };
     return halfExit(S, a.from, sig.d, a.e, a.sl, a.tp1, a.tp, sig.hold, S.n - 1);
   }
-  var CE = { POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
+  var CE = { LPV: LPV, POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
     simulate: simulate, features: features, fnames: fnames, NBASE: NBASE, buildRows: buildRows, fitLR: fitLR, fitPlatt: fitPlatt, fitPipeline: fitPipeline, predict: predict,
     evR: evR, breakEven: breakEven, explain: explain, stats: stats, walkForward: walkForward, take: take, liveSetups: liveSetups, settle: settle, WARM: WARM };
   if (typeof module !== "undefined" && module.exports) module.exports = CE; else root.CE = CE;
