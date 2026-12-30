@@ -18,6 +18,11 @@ WHAT IT DOES (v2)
     Sweep + MSS + FVG                   (SMC post: in a higher-timeframe supply/demand zone, sweep of a swing high/low,
                                          structure shift, entry on the retrace into the FVG/order block, target the
                                          liquidity the move started from, at least 1.5R)
+    Range fade                          (Bollinger + RSI fade, only when ADX is under 20; target the middle band)
+    Pairs trade                         (ETH/BTC, SOL/AVAX, LTC/BCH, ARB/OP, ADA/DOT, UNI/AAVE: ratio 2 standard
+                                         deviations from its 100-candle average -> short the rich coin, buy the cheap)
+    Daily reversal (relative strength)  (each UTC day close: buy the 3 biggest 24h losers, short the 3 biggest winners)
+  Regime filter (Settings, on by default): trend strategies only when ADX >= 20, range strategies only when ADX < 25.
     Liquidity pivot                     (liquidity pivot video: fast run of 2+ ATR into a level that turned price before,
                                          rejection wick, enter when a later candle closes beyond it; stop past the
                                          extreme, target where the run started)

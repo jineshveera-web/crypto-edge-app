@@ -8,7 +8,7 @@
   function sv(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
   /* ------------------------------------------------------------ settings */
-  var DEF = { tf: "4h", risk: 500, fx: 88, maker: 0.02, taker: 0.05, gst: true, entry: "market", slip: 0.05, coins: 25, minEV: 0.1, minP: 0, lev: 5, shorts: true, autoTrack: true,
+  var DEF = { tf: "4h", risk: 500, fx: 88, maker: 0.02, taker: 0.05, gst: true, entry: "market", slip: 0.05, coins: 25, minEV: 0.1, minP: 0, lev: 5, shorts: true, regime: true, autoTrack: true,
     strats: { pull: true, brk: true, trend: true, ret: true, rsi: true, tpb: true } };
   var cfg = Object.assign({}, DEF, ld("ce_cfg", {})); cfg.strats = Object.assign({}, DEF.strats, cfg.strats || {}); if (!CE.TF[cfg.tf]) cfg.tf = "4h";
   function TFC() { return CE.TF[cfg.tf]; }
@@ -17,7 +17,7 @@
   /* CoinDCX USDT-M futures: entry is maker (limit) or taker (market); exits are stop / market orders, so taker. 18% GST on fees. */
   function feeRT() { return ((cfg.entry === "limit" ? +cfg.maker : +cfg.taker) + +cfg.taker) * (cfg.gst ? 1.18 : 1); }
   function costPct() { return feeRT() + +cfg.slip; }
-  function eng() { return { fee: feeRT() / 2, slip: +cfg.slip, minEV: +cfg.minEV, minP: +cfg.minP / 100, lambda: 8, folds: 5, strats: cfg.strats, entryMode: cfg.entry === "limit" ? "limit" : "market" }; }
+  function eng() { return { fee: feeRT() / 2, slip: +cfg.slip, minEV: +cfg.minEV, minP: +cfg.minP / 100, lambda: 8, folds: 5, strats: cfg.strats, regime: cfg.regime !== false, entryMode: cfg.entry === "limit" ? "limit" : "market" }; }
 
   /* ------------------------------------------------------------ tiny IndexedDB cache (falls back to memory) */
   var MEM = {}, dbp = null;
@@ -362,7 +362,7 @@
   }
   var FIELDS = {
     setMoney: [["risk", "Risk per trade (₹)", "What one stop-loss costs you. Sets the quantity.", "number", 50, 1000000, 50], ["fx", "₹ per USDT", "Check your exchange's USDT/INR rate.", "number", 50, 200, 0.1], ["lev", "Leverage you use", "Only changes the margin shown.", "number", 1, 50, 1], ["maker", "CoinDCX maker fee %", "Limit orders. Regular level: 0.02%. Lower at VIP levels.", "number", 0, 1, 0.001], ["taker", "CoinDCX taker fee %", "Market and stop orders. Regular level: 0.05%.", "number", 0, 1, 0.001], ["gst", "Add 18% GST on fees", "", "checkbox"], ["slip", "Slippage % per trade", "Extra cost of market orders.", "number", 0, 1, 0.01]],
-    setModel: [["coins", "Coins in the watch list", "How many of the most traded USDT pairs to pick when you (re)pick the list.", "number", 8, 60, 1], ["minEV", "Minimum expected value (R)", "Only TAKE setups above this. 0.10R ≈ ₹" + Math.round(0.1 * cfg.risk) + " per trade.", "number", 0, 1, 0.05], ["minP", "Minimum confidence %", "Optional extra filter. 0 = off.", "number", 0, 90, 5], ["shorts", "Include shorts", "", "checkbox"], ["background", "Keep scanning in the background", "For a laptop left on: scans every hour even when this window is hidden or minimised. Keep the laptop awake and plugged in.", "checkbox"], ["autoTrack", "Record every call (all strategies)", "Builds each strategy's live record. Off = only TAKE signals are recorded.", "checkbox"]]
+    setModel: [["coins", "Coins in the watch list", "How many of the most traded USDT pairs to pick when you (re)pick the list.", "number", 8, 60, 1], ["minEV", "Minimum expected value (R)", "Only TAKE setups above this. 0.10R ≈ ₹" + Math.round(0.1 * cfg.risk) + " per trade.", "number", 0, 1, 0.05], ["minP", "Minimum confidence %", "Optional extra filter. 0 = off.", "number", 0, 90, 5], ["shorts", "Include shorts", "", "checkbox"], ["regime", "Regime filter", "Trend strategies only when the market trends (ADX 20+), range strategies only when it ranges (ADX under 25).", "checkbox"], ["background", "Keep scanning in the background", "For a laptop left on: scans every hour even when this window is hidden or minimised. Keep the laptop awake and plugged in.", "checkbox"], ["autoTrack", "Record every call (all strategies)", "Builds each strategy's live record. Off = only TAKE signals are recorded.", "checkbox"]]
   };
   function renderSet() {
     Object.keys(FIELDS).forEach(function (box) {

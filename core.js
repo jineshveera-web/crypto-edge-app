@@ -16,9 +16,9 @@
 
   /* Each base timeframe: two higher timeframes for context, lookbacks in bars, max hold in bars, history to load. */
   var TF = {
-    "1h": { id: "1h", ms: H, label: "1 hour", htf: [4 * H, D], hn: ["4h", "Daily"], sh: 24, lg: 168, rank: 720, hold: { std: 48, rsi: 24, trend: 240, prime: 240, poc: 30 }, days: 180, shN: "24h", lgN: "7d" },
-    "4h": { id: "4h", ms: 4 * H, label: "4 hours", htf: [D, 7 * D], hn: ["Daily", "Weekly"], sh: 6, lg: 42, rank: 180, hold: { std: 30, rsi: 12, trend: 120, prime: 120, poc: 30 }, days: 720, shN: "24h", lgN: "7d" },
-    "1d": { id: "1d", ms: D, label: "1 day", htf: [7 * D, 28 * D], hn: ["Weekly", "Monthly"], sh: 3, lg: 20, rank: 120, hold: { std: 20, rsi: 10, trend: 100, prime: 100, poc: 30 }, days: 1440, shN: "3d", lgN: "20d" }
+    "1h": { id: "1h", ms: H, label: "1 hour", htf: [4 * H, D], hn: ["4h", "Daily"], sh: 24, lg: 168, rank: 720, hold: { std: 48, rsi: 24, trend: 240, prime: 240, poc: 30, day: 24 }, days: 180, shN: "24h", lgN: "7d" },
+    "4h": { id: "4h", ms: 4 * H, label: "4 hours", htf: [D, 7 * D], hn: ["Daily", "Weekly"], sh: 6, lg: 42, rank: 180, hold: { std: 30, rsi: 12, trend: 120, prime: 120, poc: 30, day: 6 }, days: 720, shN: "24h", lgN: "7d" },
+    "1d": { id: "1d", ms: D, label: "1 day", htf: [7 * D, 28 * D], hn: ["Weekly", "Monthly"], sh: 3, lg: 20, rank: 120, hold: { std: 20, rsi: 10, trend: 100, prime: 100, poc: 30, day: 2 }, days: 1440, shN: "3d", lgN: "20d" }
   };
 
   /* ------------------------------------------------------------------ indicators */
@@ -76,7 +76,7 @@
     S.e20 = ema(S.c, 20); S.e50 = ema(S.c, 50); S.e200 = ema(S.c, 200); S.rsi = rsi(S.c, 14); S.atr = atr(S.h, S.l, S.c, 14); S.vavg = sma(S.v, 20);
     var c20 = chan(S, 20), c10 = chan(S, 10); S.hi20 = c20.hi; S.lo20 = c20.lo; S.hi10 = c10.hi; S.lo10 = c10.lo;
     S.x1 = htf(S, T.htf[0], T.ms); S.x2 = htf(S, T.htf[1], T.ms);
-    primeInd(S); vpInd(S); hmInd(S); smcInd(S); pocInd(S); lpvInd(S);
+    primeInd(S); vpInd(S); hmInd(S); smcInd(S); pocInd(S); lpvInd(S); S.adx = adx(S, 14);
     ext = ext || {};
     S.fund = alignSeries(S, T.ms, ext.fund);
     /* funding averaged over the last 3 days of settlements */
@@ -326,6 +326,78 @@
     }
     return out;
   }
+  /* ---- Regime: ADX(14), Wilder smoothing. Trending when ADX >= 20, ranging when ADX < 25 (both allowed in between). */
+  function adx(S, n) {
+    var N = S.n, out = new Float64Array(N).fill(NaN), tr = 0, pd = 0, md = 0, dx = 0, k = 0;
+    for (var i = 1; i < N; i++) {
+      var up = S.h[i] - S.h[i - 1], dn = S.l[i - 1] - S.l[i], t = Math.max(S.h[i] - S.l[i], Math.abs(S.h[i] - S.c[i - 1]), Math.abs(S.l[i] - S.c[i - 1]));
+      var p = up > dn && up > 0 ? up : 0, m = dn > up && dn > 0 ? dn : 0;
+      if (i <= n) { tr += t; pd += p; md += m; if (i < n) continue; } else { tr = tr - tr / n + t; pd = pd - pd / n + p; md = md - md / n + m; }
+      var pdi = tr ? 100 * pd / tr : 0, mdi = tr ? 100 * md / tr : 0, x = pdi + mdi ? 100 * Math.abs(pdi - mdi) / (pdi + mdi) : 0;
+      k++; if (k <= n) { dx += x; if (k === n) out[i] = dx / n; } else out[i] = (out[i - 1] * (n - 1) + x) / n;
+    }
+    return out;
+  }
+  var REG = { trendMin: 20, rangeMax: 25, on: true };
+  /* true when the market regime suits the strategy (trend strategies need a trend, range strategies a range) */
+  function regOk(S, i, s) {
+    var st = STRATS[SID[s]], a = S.adx ? S.adx[i] : NaN; if (!st || !st.reg || !(a === a)) return true;
+    return st.reg === "trend" ? a >= REG.trendMin : a < REG.rangeMax;
+  }
+
+  /* ---- Cross-coin signals (pairs and daily relative strength), worked out once over the whole coin list ---- */
+  var PAIRS = [["ETH", "BTC"], ["SOL", "AVAX"], ["LTC", "BCH"], ["ARB", "OP"], ["ADA", "DOT"], ["UNI", "AAVE"]];
+  var PAIR = { win: 100, z: 2, corr: 0.6, stopA: 2, tpR: 1.5 };
+  var XRS = { n: 3, stopA: { "1h": 3, "4h": 1.5, "1d": 1 }, tpR: 1.5 };
+  function baseOf(C) { return String(C.coin || C.sym || "").replace(/^B-/, "").replace(/_?USDT$/, ""); }
+  function crossPrep(coins) {
+    var by = {}; coins.forEach(function (C) { var S = C.S; S.pairSig = {}; S.xrsSig = {}; by[baseOf(C)] = S; });
+    /* pairs: z-score of log(A/B) over 100 candles; enter when it first moves beyond 2 while returns are correlated */
+    PAIRS.forEach(function (pr) {
+      var A = by[pr[0]], B = by[pr[1]]; if (!A || !B) return;
+      var mapB = {}; for (var j = 0; j < B.n; j++) mapB[B.t[j]] = j;
+      var idx = [], r = [], ra = [], rb = [];
+      for (var i = 0; i < A.n; i++) { var jb = mapB[A.t[i]]; if (jb == null) continue; idx.push([i, jb]); r.push(Math.log(A.c[i] / B.c[jb])); }
+      for (var k = 1; k < idx.length; k++) { ra[k] = Math.log(A.c[idx[k][0]] / A.c[idx[k - 1][0]]); rb[k] = Math.log(B.c[idx[k][1]] / B.c[idx[k - 1][1]]); }
+      var W = PAIR.win, zPrev = 0;
+      for (k = W + 1; k < idx.length; k++) {
+        var m = 0, v = 0, q; for (q = k - W + 1; q <= k; q++) m += r[q]; m /= W; for (q = k - W + 1; q <= k; q++) v += (r[q] - m) * (r[q] - m); var sd = Math.sqrt(v / W);
+        var z = sd > 0 ? (r[k] - m) / sd : 0;
+        var ma = 0, mb = 0, sab = 0, saa = 0, sbb = 0; for (q = k - W + 1; q <= k; q++) { ma += ra[q]; mb += rb[q]; } ma /= W; mb /= W;
+        for (q = k - W + 1; q <= k; q++) { sab += (ra[q] - ma) * (rb[q] - mb); saa += (ra[q] - ma) * (ra[q] - ma); sbb += (rb[q] - mb) * (rb[q] - mb); }
+        var corr = saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : 0;
+        if (Math.abs(z) >= PAIR.z && Math.abs(zPrev) < PAIR.z && corr >= PAIR.corr) {
+          var dA = z > 0 ? -1 : 1; /* A rich vs B: short A, long B */
+          A.pairSig[idx[k][0]] = { d: dA, z: z, with: pr[1] }; B.pairSig[idx[k][1]] = { d: -dA, z: -z, with: pr[0] };
+        }
+        zPrev = z;
+      }
+    });
+    /* daily relative strength: at each UTC day close, buy the 3 biggest 24h losers and short the 3 biggest winners */
+    var any = coins[0] && coins[0].S; if (!any) return;
+    var ms = any.ms, per = Math.max(1, Math.round(D / ms)), rows = {};
+    coins.forEach(function (C) { var S = C.S; for (var i = per; i < S.n; i++) { if ((S.t[i] + ms) % D) continue; (rows[S.t[i]] = rows[S.t[i]] || []).push({ S: S, i: i, r: S.c[i] / S.c[i - per] - 1 }); } });
+    Object.keys(rows).forEach(function (t) {
+      var L = rows[t]; if (L.length < 2 * XRS.n + 2) return;
+      L.sort(function (a, b) { return a.r - b.r; });
+      for (var k = 0; k < XRS.n; k++) { L[k].S.xrsSig[L[k].i] = 1; L[L.length - 1 - k].S.xrsSig[L[L.length - 1 - k].i] = -1; }
+    });
+  }
+  function crossSetups(S, i) {
+    var out = [], A = S.atr[i]; if (!(A > 0)) return out;
+    var p = S.pairSig && S.pairSig[i]; if (p) out.push({ s: "pair", d: p.d, stopA: PAIR.stopA, tpR: PAIR.tpR });
+    var x = S.xrsSig && S.xrsSig[i]; if (x) out.push({ s: "xrs", d: x, stopA: XRS.stopA[S.tf.id] || 1.5, tpR: XRS.tpR });
+    return out;
+  }
+  /* ---- Range fade: only in a quiet market (ADX < 20). Candle pokes outside the Bollinger band with RSI stretched,
+     closes back inside in the other direction; target the middle band. */
+  function rfSetups(S, i) {
+    var out = [], c = S.c, A = S.atr[i]; if (!(S.adx && S.adx[i] < 20) || !(A > 0) || !(S.bbU[i] === S.bbU[i])) return out;
+    var mid = (S.bbU[i] + S.bbL[i]) / 2, rmin = Math.min(S.rsi[i], S.rsi[i - 1]), rmax = Math.max(S.rsi[i], S.rsi[i - 1]), sa, tr;
+    if (S.l[i] <= S.bbL[i] && c[i] > S.bbL[i] && c[i] > S.o[i] && rmin < 35) { sa = structStop(S, i, 1, S.l[i]); if (sa) { tr = (mid - c[i]) / (sa * A); if (tr >= 1) out.push({ s: "rf", d: 1, stopA: sa, tpR: Math.min(3, tr) }); } }
+    if (S.h[i] >= S.bbU[i] && c[i] < S.bbU[i] && c[i] < S.o[i] && rmax > 65) { sa = structStop(S, i, -1, S.h[i]); if (sa) { tr = (c[i] - mid) / (sa * A); if (tr >= 1) out.push({ s: "rf", d: -1, stopA: sa, tpR: Math.min(3, tr) }); } }
+    return out;
+  }
   /* ---- RSI regime (from the "Hilega Milega" video): RSI(9), its 3-EMA and its 21-WMA. Bollinger bandwidth for squeezes. */
   function wma(a, n) { var o = new Float64Array(a.length).fill(NaN), den = n * (n + 1) / 2; for (var i = n - 1; i < a.length; i++) { var s = 0, ok = true; for (var k = 0; k < n; k++) { var v = a[i - k]; if (v !== v) { ok = false; break; } s += v * (n - k); } if (ok) o[i] = s / den; } return o; }
   function hmInd(S) {
@@ -427,21 +499,24 @@
 
   /* ------------------------------------------------------------------ strategies */
   var STRATS = [
-    { id: "pull", name: "Trend pullback", from: "Scalper lab", tpR: 2, hk: "std", note: "EMA50 above EMA200, price dips under EMA20 and closes back above it with a strong candle." },
-    { id: "brk", name: "Donchian breakout", from: "Turtle", tpR: 2, hk: "std", note: "Close beyond the 20-bar high/low. Stop 2 ATR, fixed target 2R." },
-    { id: "trend", name: "Turtle trend ride", from: "Turtle (original exits)", tpR: null, hk: "trend", note: "Same breakout, but no fixed target: exit when price breaks the 10-bar low (long) / high (short). Lets big trends run." },
-    { id: "ret", name: "Breakout retest", from: "Turtle 4H retest", tpR: 2, hk: "std", note: "Breakout, then within 6 bars price returns to the level, holds it and closes back in the breakout direction." },
-    { id: "rsi", name: "RSI dip in trend", from: "Scalper lab", tpR: 1, hk: "rsi", note: "RSI under 30 above EMA200 (long), over 70 below it (short). Stop 2 ATR." },
+    { id: "pull", reg: "trend", name: "Trend pullback", from: "Scalper lab", tpR: 2, hk: "std", note: "EMA50 above EMA200, price dips under EMA20 and closes back above it with a strong candle." },
+    { id: "brk", reg: "trend", name: "Donchian breakout", from: "Turtle", tpR: 2, hk: "std", note: "Close beyond the 20-bar high/low. Stop 2 ATR, fixed target 2R." },
+    { id: "trend", reg: "trend", name: "Turtle trend ride", from: "Turtle (original exits)", tpR: null, hk: "trend", note: "Same breakout, but no fixed target: exit when price breaks the 10-bar low (long) / high (short). Lets big trends run." },
+    { id: "ret", reg: "trend", name: "Breakout retest", from: "Turtle 4H retest", tpR: 2, hk: "std", note: "Breakout, then within 6 bars price returns to the level, holds it and closes back in the breakout direction." },
+    { id: "rsi", reg: "trend", name: "RSI dip in trend", from: "Scalper lab", tpR: 1, hk: "rsi", note: "RSI under 30 above EMA200 (long), over 70 below it (short). Stop 2 ATR." },
     { id: "prime", name: "Prime Swing", from: "Prime Swing Pro video", tpR: null, hk: "prime", exit: "prime", note: "Adaptive baseline with an ATR band. Fires only when the candle closes outside the band, the baseline is unusually steep and price is far from it. Takes 25% off at 2/4/6 ATR and on overheating, exits on the opposite signal or back below entry after TP3. Hard stop 4 ATR." },
-    { id: "vap", name: "Value area reversion", from: "Volume profile video", tpR: null, hk: "std", note: "Range trade. Price pokes past last period's value area high (low), closes back inside with a candle against the poke: sell (buy) toward the point of control. Stop just past the candle's wick. Target = POC, at least 1R away." },
-    { id: "rsir", name: "RSI regime continuation", from: "Hilega Milega video", tpR: null, hk: "std", note: "RSI(9)'s 21-WMA stays above 50 (below for shorts) through a pullback in which RSI(9) dipped under 50; RSI(9) then crosses back over its WMA with a candle in the trend direction. Stop under the pullback low. Target just past the previous 20-bar high (the video's 'the high will break'), at least 1R." },
-    { id: "sqz", name: "Squeeze breakout", from: "Bollinger squeeze (Hilega Milega video) + breakout", tpR: 2, hk: "std", note: "Bollinger bands were in their tightest 20% of recent widths within the last 3 candles; the candle closes outside the band with RSI(9) on the same side of 50 and volume at least 1.2x average. Stop just past the middle band. Target 2R." },
-    { id: "sweep", name: "Liquidity sweep reversal", from: "Stop-hunt / swing failure pattern", tpR: null, hk: "rsi", note: "Price runs past the 20-bar high (low), where stops sit, but closes back inside with a candle against the run and a wick of at least half the candle. Fade it: stop just past the wick, target the middle of the 20-bar range (at least 1R)." },
+    { id: "vap", reg: "range", name: "Value area reversion", from: "Volume profile video", tpR: null, hk: "std", note: "Range trade. Price pokes past last period's value area high (low), closes back inside with a candle against the poke: sell (buy) toward the point of control. Stop just past the candle's wick. Target = POC, at least 1R away." },
+    { id: "rsir", reg: "trend", name: "RSI regime continuation", from: "Hilega Milega video", tpR: null, hk: "std", note: "RSI(9)'s 21-WMA stays above 50 (below for shorts) through a pullback in which RSI(9) dipped under 50; RSI(9) then crosses back over its WMA with a candle in the trend direction. Stop under the pullback low. Target just past the previous 20-bar high (the video's 'the high will break'), at least 1R." },
+    { id: "sqz", reg: "trend", name: "Squeeze breakout", from: "Bollinger squeeze (Hilega Milega video) + breakout", tpR: 2, hk: "std", note: "Bollinger bands were in their tightest 20% of recent widths within the last 3 candles; the candle closes outside the band with RSI(9) on the same side of 50 and volume at least 1.2x average. Stop just past the middle band. Target 2R." },
+    { id: "sweep", reg: "range", name: "Liquidity sweep reversal", from: "Stop-hunt / swing failure pattern", tpR: null, hk: "rsi", note: "Price runs past the 20-bar high (low), where stops sit, but closes back inside with a candle against the run and a wick of at least half the candle. Fade it: stop just past the wick, target the middle of the 20-bar range (at least 1R)." },
     { id: "smc", name: "Sweep + MSS + FVG", from: "SMC post (supply/demand, sweep, structure shift, FVG)", tpR: null, hk: "std", note: "Inside a higher-timeframe supply (demand) zone, price sweeps a swing high (low) and closes back, then breaks the swing low (high) within 8 candles. Enter on the first retrace into the fair value gap (or order block) that closes as a rejection candle. Stop past the swept extreme; target the low (high) the move started from, at least 1.5R." },
-    { id: "poc", name: "POC pullback", from: "Volume profile spec (POC pullback)", tpR: null, hk: "poc", exit: "half", note: "In a trend (EMA50 above EMA200, close above EMA200), the last 50 candles were an up-leg and price traded at the value-area high within the last 10 candles. The candle dips to the 50-candle point of control, closes back above it as an up-candle and stays above the value-area low. Stop 0.25 ATR under the lowest low of the last 3 candles. Half off at the value-area high, rest at the 50-candle high; close anything left after 30 candles. Shorts mirror it. The profile is built from candle ranges, not lower-timeframe data." },
-    { id: "pocd", name: "POC pullback + demand", from: "Volume profile spec, variant B", tpR: null, hk: "poc", exit: "half", note: "Same setup, but only when a swing low (high for shorts) of the last 50 candles sits at the point of control (within 0.5 ATR). Stop goes under that swing low if it is lower than the normal stop." },
-    { id: "lpv", name: "Liquidity pivot", from: "Liquidity pivot video (Doug)", tpR: null, hk: "std", note: "A fast run (at least 2 ATR within 3 candles) into a level price has turned at before (2 or more swing lows or highs within 0.3 ATR in the last 100 candles). A rejection candle with a wick of at least half its range, then the first later candle (within 3) that closes beyond it confirms. Stop just past the extreme; target where the run started, at least 1.5R. The older Liquidity sweep reversal enters on the sweep candle itself, with no speed, level or confirmation rule." },
-    { id: "tpb", name: "Higher-TF trend pullback", from: "Turtle pullback + Scalper trend filter", tpR: 2, hk: "std", note: "Next timeframe up is trending, price touches EMA20 with RSI cooled to 35-50, then a trigger candle." }
+    { id: "poc", reg: "trend", name: "POC pullback", from: "Volume profile spec (POC pullback)", tpR: null, hk: "poc", exit: "half", note: "In a trend (EMA50 above EMA200, close above EMA200), the last 50 candles were an up-leg and price traded at the value-area high within the last 10 candles. The candle dips to the 50-candle point of control, closes back above it as an up-candle and stays above the value-area low. Stop 0.25 ATR under the lowest low of the last 3 candles. Half off at the value-area high, rest at the 50-candle high; close anything left after 30 candles. Shorts mirror it. The profile is built from candle ranges, not lower-timeframe data." },
+    { id: "pocd", reg: "trend", name: "POC pullback + demand", from: "Volume profile spec, variant B", tpR: null, hk: "poc", exit: "half", note: "Same setup, but only when a swing low (high for shorts) of the last 50 candles sits at the point of control (within 0.5 ATR). Stop goes under that swing low if it is lower than the normal stop." },
+    { id: "lpv", reg: "range", name: "Liquidity pivot", from: "Liquidity pivot video (Doug)", tpR: null, hk: "std", note: "A fast run (at least 2 ATR within 3 candles) into a level price has turned at before (2 or more swing lows or highs within 0.3 ATR in the last 100 candles). A rejection candle with a wick of at least half its range, then the first later candle (within 3) that closes beyond it confirms. Stop just past the extreme; target where the run started, at least 1.5R. The older Liquidity sweep reversal enters on the sweep candle itself, with no speed, level or confirmation rule." },
+    { id: "rf", name: "Range fade", from: "Range trading (Bollinger + RSI, ADX filter)", tpR: null, hk: "std", reg: "range", note: "Only when the market is quiet (ADX under 20). The candle pokes outside the Bollinger band with RSI stretched (under 35 / over 65) and closes back inside as a candle the other way. Stop just past the wick; target the middle band, at least 1R." },
+    { id: "pair", name: "Pairs trade", from: "Statistical arbitrage", tpR: 1.5, hk: "std", note: "Pairs ETH/BTC, SOL/AVAX, LTC/BCH, ARB/OP, ADA/DOT, UNI/AAVE. When the price ratio moves 2 standard deviations from its 100-candle average while the two coins still move together (correlation 0.6+), short the expensive one and buy the cheap one. Each side is a separate trade: stop 2 ATR, target 1.5R. Take both sides, or neither." },
+    { id: "xrs", name: "Daily reversal (relative strength)", from: "Cross-sectional short-term reversal", tpR: 1.5, hk: "day", note: "At each UTC day close, buy the 3 coins that fell most over the last 24 hours and short the 3 that rose most. Stop about a day's range (3 ATR on 1h, 1.5 on 4h), target 1.5R, close after one day. Roughly market-neutral when all 6 are taken." },
+    { id: "tpb", reg: "trend", name: "Higher-TF trend pullback", from: "Turtle pullback + Scalper trend filter", tpR: 2, hk: "std", note: "Next timeframe up is trending, price touches EMA20 with RSI cooled to 35-50, then a trigger candle." }
   ];
   var SID = {}; STRATS.forEach(function (s, k) { SID[s.id] = k; });
   var WARM = 230;
@@ -507,6 +582,8 @@
     if (S.smcByM) smcSetups(S, i).forEach(function (x) { out.push(x); });
     if (S.pocP) pocSetups(S, i).forEach(function (x) { out.push(x); });
     if (S.lpL) lpvSetups(S, i).forEach(function (x) { out.push(x); });
+    if (S.adx) rfSetups(S, i).forEach(function (x) { out.push(x); });
+    if (S.pairSig || S.xrsSig) crossSetups(S, i).forEach(function (x) { out.push(x); });
     /* liquidity sweep reversal */
     var rg = S.h[i] - S.l[i];
     if (rg > 0 && S.hi20[i] === S.hi20[i]) {
@@ -532,6 +609,7 @@
       if (S.l[i] <= V.val && c[i] > V.val && c[i] < V.poc && c[i] > o[i]) { sa = structStop(S, i, 1, S.l[i]); if (sa) { tr = (V.poc - c[i]) / (sa * A); if (tr >= 1) out.push({ s: "vap", d: 1, stopA: sa, tpR: Math.min(tr, 4) }); } }
     }
     if (st) out = out.filter(function (x) { return st[x.s] !== false; });
+    if (REG.on) out = out.filter(function (x) { return regOk(S, i, x.s); });
     return out;
   }
 
@@ -593,12 +671,12 @@
   }
 
   /* ------------------------------------------------------------------ features */
-  var NBASE = 39, NF = NBASE + STRATS.length;
+  var NBASE = 40, NF = NBASE + STRATS.length;
   function fnames(tf) {
     var T = TF[tf || "1h"];
     return ["Trend (EMA20-50)", "Distance from EMA200", "EMA50 slope", T.hn[0] + " trend", T.hn[1] + " trend", "BTC " + T.hn[0].toLowerCase() + " trend", "BTC last " + T.shN, "RSI room",
       "Volatility (ATR %)", "Volatility vs recent", "Volume vs average", "Stretch from EMA20", "Signal candle", "Last " + T.shN + " move", "Last " + T.lgN + " move",
-      "Cost vs stop", "Stop width", "Long side", "Funding rate (crowding)", "Funding, 3-day average", "Open interest change " + T.shN, "Open interest change " + T.lgN, "Open interest backs the move", "Position vs last value area", "Inside last value area", "Distance from developing POC", "Room to nearest naked POC", "Value area width", "Bollinger squeeze (width vs recent)", "RSI(9) regime (21-WMA vs 50)", "Other strategies agreeing (last 3 candles)", "Other strategies disagreeing (last 3 candles)", "POC pullback: distance from POC", "POC pullback: value-area width", "POC pullback: POC position in range", "POC pullback: trigger volume", "POC pullback: risk in ATR", "POC pullback: reward to TP2", "POC pullback: candles since value-area edge"]
+      "Cost vs stop", "Stop width", "Long side", "Funding rate (crowding)", "Funding, 3-day average", "Open interest change " + T.shN, "Open interest change " + T.lgN, "Open interest backs the move", "Position vs last value area", "Inside last value area", "Distance from developing POC", "Room to nearest naked POC", "Value area width", "Bollinger squeeze (width vs recent)", "RSI(9) regime (21-WMA vs 50)", "Other strategies agreeing (last 3 candles)", "Other strategies disagreeing (last 3 candles)", "POC pullback: distance from POC", "POC pullback: value-area width", "POC pullback: POC position in range", "POC pullback: trigger volume", "POC pullback: risk in ATR", "POC pullback: reward to TP2", "POC pullback: candles since value-area edge", "Trend strength (ADX)"]
       .concat(STRATS.map(function (s) { return "Strategy: " + s.name; }));
   }
   function clip(x, a) { return x > a ? a : x < -a ? -a : (x === x ? x : 0); }
@@ -653,6 +731,7 @@
     if (S.r9w && S.r9w[i] === S.r9w[i]) f[29] = clip(d * (S.r9w[i] - 50) / 10, 5);
     if (!conf) conf = confAt(S, i, d, s, null, null);
     f[30] = Math.min(4, conf.same); f[31] = Math.min(4, conf.opp);
+    f[39] = S.adx && S.adx[i] === S.adx[i] ? S.adx[i] / 50 : 0.5;
     /* POC pullback features: only for the two POC strategies, 0 for the rest */
     if (s === "poc" || s === "pocd") {
       var PL = pocLevels(S, i, d);
@@ -669,6 +748,7 @@
   /* ------------------------------------------------------------------ dataset */
   function buildRows(coins, B, cfg) {
     var rows = [], costPct = 2 * cfg.fee + cfg.slip, missed = 0, filled = 0;
+    REG.on = cfg.regime !== false; crossPrep(coins);
     coins.forEach(function (C) {
       var S = C.S, bm = B ? alignBtc(S, B) : null, busy = {}, cache = {};
       for (var i = WARM; i < S.n - 1; i++) {
@@ -819,6 +899,7 @@
 
   /* ------------------------------------------------------------------ live */
   function liveSetups(C, B, cfg, look) {
+    REG.on = cfg.regime !== false;
     var S = C.S, out = [], bm = B ? alignBtc(S, B) : null, costPct = 2 * cfg.fee + cfg.slip, last = S.n - 1, lim = cfg.entryMode === "limit"; look = look || 2;
     for (var i = Math.max(WARM, last - look + 1); i <= last; i++) {
       setupsAt(S, i, cfg.strats).forEach(function (u) {
@@ -917,7 +998,7 @@
     var a = anchor(sig, S); if (!a || a.missed) return { rem: a && a.missed ? 0 : 1, tps: 0, ex: null, parts: [], missed: !!(a && a.missed) };
     return halfExit(S, a.from, sig.d, a.e, a.sl, a.tp1, a.tp, sig.hold, S.n - 1);
   }
-  var CE = { LPV: LPV, POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
+  var CE = { REG: REG, PAIRS: PAIRS, crossPrep: crossPrep, regOk: regOk, adx: adx, LPV: LPV, POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
     simulate: simulate, features: features, fnames: fnames, NBASE: NBASE, buildRows: buildRows, fitLR: fitLR, fitPlatt: fitPlatt, fitPipeline: fitPipeline, predict: predict,
     evR: evR, breakEven: breakEven, explain: explain, stats: stats, walkForward: walkForward, take: take, liveSetups: liveSetups, settle: settle, WARM: WARM };
   if (typeof module !== "undefined" && module.exports) module.exports = CE; else root.CE = CE;
