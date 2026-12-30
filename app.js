@@ -388,10 +388,10 @@
     clearTimeout(reT); reT = setTimeout(function () { if (ST.coins.length && !ST.busy) { prog("Re-testing with new settings…", 0.5); setTimeout(function () { recompute(); render(); }, 30); } }, 600);
   }
 
-  var VIEW = "sig";
+  var VIEW = "neo";
   function render() {
-    ["sig", "strat", "model", "track", "set"].forEach(function (k) { $("v-" + k).hidden = k !== VIEW; });
-    if (VIEW === "sig") renderSig(); else if (VIEW === "strat") renderStrat(); else if (VIEW === "model") renderModel(); else if (VIEW === "track") renderTrack();
+    ["neo", "sig", "strat", "model", "track", "set"].forEach(function (k) { $("v-" + k).hidden = k !== VIEW; });
+    if (VIEW === "neo") { if (window.NEO) NEO.show(); } else if (VIEW === "sig") renderSig(); else if (VIEW === "strat") renderStrat(); else if (VIEW === "model") renderModel(); else if (VIEW === "track") renderTrack();
   }
 
   /* ------------------------------------------------------------ wiring */

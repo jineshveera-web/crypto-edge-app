@@ -57,7 +57,8 @@ header .in{max-width:720px;margin:0 auto;display:flex;align-items:center;justify
 .meter{height:6px;border-radius:6px;background:var(--chip);position:relative;margin:10px 0 2px}.meter b{position:absolute;left:0;top:0;bottom:0;border-radius:6px;background:var(--acc)}.meter i{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
 </style>
 <main>
-<section id="v-sig"></section>
+<section id="v-neo"></section>
+<section id="v-sig" hidden></section>
 <section id="v-strat" hidden></section>
 <section id="v-model" hidden></section>
 <section id="v-track" hidden></section>
@@ -80,16 +81,17 @@ header .in{max-width:720px;margin:0 auto;display:flex;align-items:center;justify
 
 <style>
 nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-nav .in{max-width:720px;margin:0 auto;display:grid;grid-template-columns:repeat(5,minmax(0,1fr))}
+nav .in{max-width:720px;margin:0 auto;display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 nav button{border:0;border-radius:0;background:none;min-height:60px;font-weight:600;font-size:13px;padding:0 2px;color:var(--mute)}nav button[aria-pressed=true]{color:var(--ink);box-shadow:inset 0 3px 0 var(--acc)}
 .bars .r{display:grid;grid-template-columns:70px minmax(0,1fr) 54px;gap:8px;align-items:center;font-size:13px;margin:5px 0}.bars .tr{height:10px;background:var(--chip);border-radius:5px;position:relative;overflow:hidden}.bars .tr b{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:5px}.bars .tr i{position:absolute;top:0;bottom:0;width:2px;background:var(--ink)}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{font-weight:600;color:var(--mute)}
 .scroll{overflow-x:auto}
 .ck{display:flex;gap:8px;font-size:14px;padding:3px 0}.ck b{width:18px;flex:none}
 </style>
-<nav><div class="in" id="tabs"><button data-v="sig" aria-pressed="true">Signals</button><button data-v="strat" aria-pressed="false">Strategies</button><button data-v="model" aria-pressed="false">Model</button><button data-v="track" aria-pressed="false">Calls</button><button data-v="set" aria-pressed="false">Settings</button></div></nav>
+<nav><div class="in" id="tabs"><button data-v="neo" aria-pressed="true">Neo</button><button data-v="sig" aria-pressed="false">Signals</button><button data-v="strat" aria-pressed="false">Strategies</button><button data-v="model" aria-pressed="false">Model</button><button data-v="track" aria-pressed="false">Calls</button><button data-v="set" aria-pressed="false">Settings</button></div></nav>
 
 <script src="core.js"></script>
+<script src="neo.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

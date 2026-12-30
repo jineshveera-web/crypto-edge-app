@@ -1,0 +1,86 @@
+/* Neo tab: paper calls from the newest NostalgiaForInfinity version, made by the laptop (lab/neo.py in the agent)
+   and published to this repo's neo-data branch. This file only reads and shows them; live P&L uses public prices. */
+(function () {
+  "use strict";
+  var URL_ = "https://raw.githubusercontent.com/jineshveera-web/crypto-edge-app/neo-data/neo.json";
+  var FEE_RT = 0.168; /* % round trip: CoinDCX taker 0.05% x2 + 18% GST + slippage, same as Neo's replay */
+  var D = null, PX = {}, err = "", busy = false, lastLoad = 0, pxAt = 0, timer = null;
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function px(p) { return p == null ? "–" : p >= 1000 ? p.toFixed(1) : p >= 10 ? p.toFixed(3) : p >= 1 ? p.toFixed(4) : p.toPrecision(4); }
+  function pct(x, d) { return x == null || isNaN(x) ? "–" : (x >= 0 ? "+" : "") + x.toFixed(d == null ? 2 : d) + "%"; }
+  function cls(x) { return x == null ? "" : x >= 0 ? "up" : "dn"; }
+  function when(t) { return new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); }
+  function ago(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; }
+  function dur(h) { return h == null ? "–" : h < 48 ? Math.round(h) + "h" : (h / 24).toFixed(1) + " days"; }
+  function getJ(u) {
+    var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 15000);
+    return fetch(u, { signal: ctl.signal, cache: "no-store" }).then(function (r) { if (r.status === 404) return null; if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).finally(function () { clearTimeout(to); });
+  }
+  /* live prices: Bybit USDT perpetuals, Binance spot if Bybit is unreachable */
+  function prices() {
+    if (Date.now() - pxAt < 30000) return Promise.resolve();
+    function put(list) { list.forEach(function (t) { PX[t[0]] = t[1]; }); pxAt = Date.now(); }
+    return getJ("https://api.bybit.com/v5/market/tickers?category=linear").then(function (j) { put(j.result.list.map(function (t) { return [t.symbol, +t.lastPrice]; })); })
+      .catch(function () { return getJ("https://data-api.binance.vision/api/v3/ticker/price").then(function (l) { put(l.map(function (t) { return [t.symbol, +t.price]; })); }); })
+      .catch(function () {});
+  }
+  function live(c) {
+    var p = PX[c.coin + "USDT"] || PX[c.coin.replace(/^1000+/, "") + "USDT"];
+    if (!p) return { p: c.last, pnl: c.pnl, src: "laptop" };
+    if (!PX[c.coin + "USDT"]) p = p * 1000; /* 1000PEPE-style contracts priced per 1000 */
+    var r = (p / c.entry - 1) * 100 * (c.side === "short" ? -1 : 1) - FEE_RT;
+    return { p: p, pnl: r, src: "live" };
+  }
+  function load(force) {
+    if (busy || (!force && Date.now() - lastLoad < 60000)) return Promise.resolve();
+    busy = true;
+    return getJ(URL_ + "?t=" + Date.now()).then(function (j) { D = j; err = ""; lastLoad = Date.now(); })
+      .catch(function (e) { err = "Couldn't load Neo's calls (" + e.message + "). Check the connection."; })
+      .then(prices).then(function () { busy = false; render(); });
+  }
+
+  function statsHTML(s) {
+    if (!s.closed) return '<p class="fine">No closed calls yet. NFI usually holds a trade from a few hours to several days, so the first results take a while.</p>';
+    return '<div class="lv"><div><span>Closed calls</span><b>' + s.closed + '</b></div><div><span>Won</span><b>' + s.win.toFixed(0) + '%</b></div><div><span>Avg per call</span><b class="' + cls(s.avg) + '">' + pct(s.avg) + "</b></div>" +
+      '<div><span>Sum of calls</span><b class="' + cls(s.total) + '">' + pct(s.total, 1) + '</b></div><div><span>Worst call</span><b class="dn">' + pct(s.worst, 1) + '</b></div><div><span>Avg hold</span><b>' + dur(s.held_h) + "</b></div></div>" +
+      '<p class="fine">After CoinDCX fees, GST and slippage. Each call uses about one sixth of the wallet (at most 6 at once), so one call\'s % moves the wallet by roughly a sixth of that.</p>';
+  }
+  function openCard(c) {
+    var L = live(c), held = (Date.now() - c.opened) / 3600000;
+    return '<div class="card sig"><div class="top"><div><div class="sym">' + esc(c.coin) + ' <span class="side ' + (c.side === "short" ? "S" : "L") + '">' + (c.side === "short" ? "SHORT" : "LONG") + "</span></div>" +
+      '<p class="fine">' + esc(c.mode) + (c.tag ? " · recipe " + esc(c.tag) : "") + " · opened " + when(c.opened) + (c.late ? " · spotted late (laptop was off)" : "") + "</p></div>" +
+      '<div class="conf"><div class="p ' + cls(L.pnl) + '" style="font-size:26px">' + pct(L.pnl) + '</div><div class="fine">' + (L.src === "live" ? "live, after fees" : "at last laptop update") + "</div></div></div>" +
+      '<div class="lv"><div><span>Entry</span><b>' + px(c.entry) + '</b></div><div><span>Now</span><b>' + px(L.p) + '</b></div><div><span>Held</span><b>' + dur(held) + "</b></div></div></div>";
+  }
+  function closedRow(c) {
+    return "<tr><td><b>" + esc(c.coin) + '</b> <span class="' + (c.side === "short" ? "dn" : "up") + '">' + (c.side === "short" ? "S" : "L") + '</span><br><span class="fine">' + esc(c.mode) + " · " + when(c.opened) + "</span></td>" +
+      '<td class="num">' + dur(c.held_h) + '</td><td class="num ' + cls(c.pnl) + '">' + pct(c.pnl) + (c.changed ? '<br><span class="fine">replay differs</span>' : "") + "</td></tr>";
+  }
+  function render() {
+    var v = $("v-neo"); if (!v || v.hidden) return;
+    if (!D) {
+      v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") + '<div class="card"><p><b>' + (busy || !lastLoad && !err ? "Loading Neo's calls…" : "Neo hasn't published any calls yet.") + "</b></p>" +
+        '<p class="fine">Neo runs the newest NostalgiaForInfinity version every 5 minutes on the laptop, on the 80 most traded CoinDCX futures, and posts its calls here and on Telegram. It starts once the strategy lab is set up on the laptop (laptop-lab.ps1 -Setup).</p></div>';
+      return;
+    }
+    var s = D.stats || {}, ver = D.version || {}, stale = Date.now() - D.updated > 20 * 60000, op = D.open || [], cl = D.closed || [];
+    var lt = D.latest && ver.version && D.latest.version !== ver.version ? '<p class="fine">Newer version ' + esc(D.latest.version) + " is out; Neo switches to it at its next weekly switch.</p>" : "";
+    v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") +
+      '<div class="verdict' + (stale ? "" : " ok") + '"><b class="big">' + (stale ? "Laptop hasn't updated Neo for " + ago(D.updated).replace(" ago", "") : op.length ? op.length + " open call" + (op.length > 1 ? "s" : "") : "No open calls right now") + "</b>" +
+      '<p class="fine">' + esc((ver.file || "NFI").replace("NostalgiaForInfinity", "NostalgiaForInfinity ")) + " " + esc(ver.version || "") + " · " + (ver.coins || "?") + " coins · running since " + (ver.since ? when(ver.since) : "–") + " · updated " + ago(D.updated) +
+      (stale ? ". The laptop may be asleep, off or offline; calls continue when it's back (missed ones show as spotted late)." : "") + "</p>" + lt + "</div>" +
+      '<div class="card">' + statsHTML(s) + (s.vanished ? '<p class="fine">' + s.vanished + " call" + (s.vanished > 1 ? "s" : "") + " vanished from a later replay (NFI's small look-ahead leak at work); they're left out of the results.</p>" : "") + "</div>" +
+      (op.length ? "<h2>Open calls (" + op.length + ")</h2>" + '<p class="fine">NFI sets no fixed stop or target: it sells when its own exit rules fire, usually a small profit after a bounce. Neo posts each close here and on Telegram.</p>' + op.map(openCard).join("") : "") +
+      "<h2>Closed calls</h2>" + (cl.length ? '<div class="card scroll"><table><tr><th>Call</th><th>Held</th><th>Result</th></tr>' + cl.map(closedRow).join("") + "</table></div>" : '<p class="mute">None yet.</p>') +
+      ((D.events || []).length ? '<details class="card why"><summary>Recent activity</summary>' + D.events.map(function (e) { return "<div><span>" + esc(e.text) + '</span><span class="fine" style="flex:none">' + ago(e.t) + "</span></div>"; }).join("") + "</details>" : "") +
+      '<details class="card why"><summary>What Neo is</summary><p class="fine">Neo replays the newest NostalgiaForInfinity strategy on the latest finished 5-minute candles every 5 minutes. It buys sharp dips and sells after small bounces, and takes rare big losses. Calls are paper only: ' + esc(D.settings || "") + ". Every call is recorded the first time Neo sees it and never rewritten. When NFI publishes a new version, Neo switches to it at most once a week and finishes the old version's open calls first. Versions so far: " +
+      (D.segments || []).map(function (g) { return esc(g.version) + " from " + when(g.since); }).join(", ") + ".</p></details>";
+  }
+  function show() {
+    render();
+    load(false);
+    if (!timer) timer = setInterval(function () { var v = $("v-neo"); if (v && !v.hidden && !document.hidden) { pxAt = 0; load(false); } }, 60000);
+  }
+  window.NEO = { show: show, render: render, load: load, _set: function (d) { D = d; lastLoad = Date.now(); render(); } };
+})();
