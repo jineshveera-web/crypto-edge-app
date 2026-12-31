@@ -336,6 +336,9 @@
           "<span>Taken (switch applied)</span><span>" + (b.taken.n ? b.taken.n + " · " + sR(b.taken.avgR) : "none") + "</span>" +
           "<span>Last " + CE.GATE.last + " picks</span><span>" + (b.recent == null ? "–" : sR(b.recent)) + "</span>" +
           "<span>Live calls closed</span><span>" + (la.n ? la.n + " · " + pc(la.hit) + " hit (model said " + pc(la.pred) + ") · " + sR(la.R) : "none yet") + "</span>" +
+          (function () { var L = liveAcc(mine.filter(function (t) { return t.d > 0; })), S = liveAcc(mine.filter(function (t) { return t.d < 0; }));
+            var c = function (x) { return x.n ? '<span class="' + (x.R >= 0 ? "up" : "dn") + '">' + x.n + " · " + pc(x.hit) + " hit · " + sR(x.R) + "</span>" : "<span>none yet</span>"; };
+            return "<span>&nbsp;&nbsp;of which longs</span>" + c(L) + "<span>&nbsp;&nbsp;of which shorts</span>" + c(S); })() +
           "<span>Live calls open</span><span>" + open + "</span></div>" +
           '<p class="fine" style="margin-top:10px">Picks\' average result, scan by scan</p>' + spark(hist, 0) +
           '<details class="why"><summary>Rules</summary><p class="fine">' + esc(b.s.note) + "</p></details>" +
@@ -347,6 +350,16 @@
     done = done.filter(function (t) { return !t.res.missed; });
     function st(a) { var n = a.length, w = a.filter(function (t) { return t.res.R > 0; }).length, R = a.reduce(function (s, t) { return s + t.res.R; }, 0); return { n: n, w: w, R: R }; }
     var tk = st(done.filter(function (t) { return t.take; })), ot = st(done.filter(function (t) { return !t.take; }));
+    /* longs and shorts apart, overall and per strategy, so good longs aren't hidden by losing shorts (or the other way round) */
+    var lo = st(done.filter(function (t) { return t.d > 0; })), sh = st(done.filter(function (t) { return t.d < 0; }));
+    function cellS(x) { return x.n ? '<span class="' + (x.R >= 0 ? "up" : "dn") + '">' + x.n + " · " + pc(x.w / x.n) + " · " + sR(x.R) + "</span>" : '<span class="mute">–</span>'; }
+    var sids = {}; done.forEach(function (t) { sids[t.s] = 1; });
+    var sideRows = Object.keys(sids).map(function (id) { var a = done.filter(function (t) { return t.s === id; }); return { id: id, L: st(a.filter(function (t) { return t.d > 0; })), S: st(a.filter(function (t) { return t.d < 0; })) }; })
+      .sort(function (x, y) { return (y.L.R + y.S.R) - (x.L.R + x.S.R); });
+    var sideCard = done.length ? '<h2>Longs vs shorts</h2><div class="card scroll"><table><tr><th>Strategy</th><th>Longs</th><th>Shorts</th></tr>' +
+      '<tr><td><b>All strategies</b></td><td class="num">' + cellS(lo) + '</td><td class="num">' + cellS(sh) + "</td></tr>" +
+      sideRows.map(function (r) { return "<tr><td>" + esc(sname(r.id)) + '</td><td class="num">' + cellS(r.L) + '</td><td class="num">' + cellS(r.S) + "</td></tr>"; }).join("") +
+      '</table><p class="fine">Closed calls · won % · total R, after costs.</p></div>' : "";
     var bySym = {}; ST.coins.forEach(function (c) { bySym[c.sym] = c.S; });
     function line(t) {
       var r = t.res, R = r ? r.R : null;
@@ -357,6 +370,7 @@
     }
     v.innerHTML = "<h2>Recorded calls</h2>" + '<div class="card"><div class="kv"><span>TAKE signals closed</span><span>' + tk.n + (tk.n ? " · " + pc(tk.w / tk.n) + " won · " + sR(tk.R) + " = " + rs(tk.R * cfg.risk) : "") + "</span><span>Other signals closed</span><span>" + ot.n + (ot.n ? " · " + pc(ot.w / ot.n) + " won · " + sR(ot.R) : "") + "</span><span>Still open</span><span>" + open.length + "</span></div>" +
       '<p class="fine">This is the real test: signals recorded live, settled on later candles with the same rules. Trust the app with money only after about 30 closed TAKE signals are positive.</p></div>' +
+      sideCard +
       (TRACK.length ? '<div class="card scroll"><table><tr><th>Signal</th><th>Conf.</th><th>Call</th><th>Result</th></tr>' + TRACK.slice(0, 150).map(line).join("") + '</table></div><button id="clrTrack">Clear track record</button>' : '<p class="mute">Nothing tracked yet. TAKE signals are tracked automatically; you can also track any setup from the Signals tab.</p>');
     var c = $("clrTrack"); if (c) c.onclick = function () { if (c.dataset.sure) { TRACK = []; sv("ce_track", TRACK); renderTrack(); } else { c.dataset.sure = 1; c.textContent = "Tap again to delete all tracked signals"; } };
   }
