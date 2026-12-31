@@ -1,4 +1,4 @@
-/* Neo tab: paper calls from the newest NostalgiaForInfinity version, made by the laptop (lab/neo.py in the agent)
+/* Neo tab: paper calls from Neo (built on the open-source NostalgiaForInfinity strategy), made by the laptop (lab/neo.py in the agent)
    and published to this repo's neo-data branch. This file only reads and shows them; live P&L uses public prices. */
 (function () {
   "use strict";
@@ -41,7 +41,7 @@
   }
 
   function statsHTML(s) {
-    if (!s.closed) return '<p class="fine">No closed calls yet. NFI usually holds a trade from a few hours to several days, so the first results take a while.</p>';
+    if (!s.closed) return '<p class="fine">No closed calls yet. Neo usually holds a trade from a few hours to several days, so the first results take a while.</p>';
     return '<div class="lv"><div><span>Closed calls</span><b>' + s.closed + '</b></div><div><span>Won</span><b>' + s.win.toFixed(0) + '%</b></div><div><span>Avg per call</span><b class="' + cls(s.avg) + '">' + pct(s.avg) + "</b></div>" +
       '<div><span>Sum of calls</span><b class="' + cls(s.total) + '">' + pct(s.total, 1) + '</b></div><div><span>Worst call</span><b class="dn">' + pct(s.worst, 1) + '</b></div><div><span>Avg hold</span><b>' + dur(s.held_h) + "</b></div></div>" +
       '<p class="fine">After CoinDCX fees, GST and slippage. Each call uses about one sixth of the wallet (at most 6 at once), so one call\'s % moves the wallet by roughly a sixth of that.</p>';
@@ -61,20 +61,20 @@
     var v = $("v-neo"); if (!v || v.hidden) return;
     if (!D) {
       v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") + '<div class="card"><p><b>' + (busy || !lastLoad && !err ? "Loading Neo's calls…" : "Neo hasn't published any calls yet.") + "</b></p>" +
-        '<p class="fine">Neo runs the newest NostalgiaForInfinity version every 5 minutes on the laptop, on the 80 most traded CoinDCX futures, and posts its calls here and on Telegram. It starts once the strategy lab is set up on the laptop (laptop-lab.ps1 -Setup).</p></div>';
+        '<p class="fine">Neo runs its newest version every 5 minutes on the laptop, on the 80 most traded CoinDCX futures, and posts its calls here and on Telegram. It starts once the strategy lab is set up on the laptop (laptop-lab.ps1 -Setup).</p></div>';
       return;
     }
     var s = D.stats || {}, ver = D.version || {}, stale = Date.now() - D.updated > 30 * 60000, op = D.open || [], cl = D.closed || [];
     var lt = D.latest && ver.version && D.latest.version !== ver.version ? '<p class="fine">Newer version ' + esc(D.latest.version) + " is out; Neo switches to it at its next weekly switch.</p>" : "";
     v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") +
       '<div class="verdict' + (stale ? "" : " ok") + '"><b class="big">' + (stale ? "Laptop hasn't updated Neo for " + ago(D.updated).replace(" ago", "") : op.length ? op.length + " open call" + (op.length > 1 ? "s" : "") : "No open calls right now") + "</b>" +
-      '<p class="fine">' + esc((ver.file || "NFI").replace("NostalgiaForInfinity", "NostalgiaForInfinity ")) + " " + esc(ver.version || "") + " · " + (ver.coins || "?") + " coins · running since " + (ver.since ? when(ver.since) : "–") + " · updated " + ago(D.updated) +
+      '<p class="fine">' + "Neo " + esc(ver.version || "") + " · " + (ver.coins || "?") + " coins · running since " + (ver.since ? when(ver.since) : "–") + " · updated " + ago(D.updated) +
       (stale ? ". The laptop may be asleep, off or offline; calls continue when it's back (missed ones show as spotted late)." : "") + "</p>" + lt + "</div>" +
-      '<div class="card">' + statsHTML(s) + (s.vanished ? '<p class="fine">' + s.vanished + " call" + (s.vanished > 1 ? "s" : "") + " vanished from a later replay (NFI's small look-ahead leak at work); they're left out of the results.</p>" : "") + "</div>" +
-      (op.length ? "<h2>Open calls (" + op.length + ")</h2>" + '<p class="fine">NFI sets no fixed stop or target: it sells when its own exit rules fire, usually a small profit after a bounce. Neo posts each close here and on Telegram.</p>' + op.map(openCard).join("") : "") +
+      '<div class="card">' + statsHTML(s) + (s.vanished ? '<p class="fine">' + s.vanished + " call" + (s.vanished > 1 ? "s" : "") + " vanished from a later replay (Neo's small look-ahead leak at work); they're left out of the results.</p>" : "") + "</div>" +
+      (op.length ? "<h2>Open calls (" + op.length + ")</h2>" + '<p class="fine">Neo sets no fixed stop or target: it sells when its own exit rules fire, usually a small profit after a bounce. Neo posts each close here and on Telegram.</p>' + op.map(openCard).join("") : "") +
       "<h2>Closed calls</h2>" + (cl.length ? '<div class="card scroll"><table><tr><th>Call</th><th>Held</th><th>Result</th></tr>' + cl.map(closedRow).join("") + "</table></div>" : '<p class="mute">None yet.</p>') +
       ((D.events || []).length ? '<details class="card why"><summary>Recent activity</summary>' + D.events.map(function (e) { return "<div><span>" + esc(e.text) + '</span><span class="fine" style="flex:none">' + ago(e.t) + "</span></div>"; }).join("") + "</details>" : "") +
-      '<details class="card why"><summary>What Neo is</summary><p class="fine">Neo replays the newest NostalgiaForInfinity strategy on the latest finished 5-minute candles every 5 minutes. It buys sharp dips and sells after small bounces, and takes rare big losses. Calls are paper only: ' + esc(D.settings || "") + ". Every call is recorded the first time Neo sees it and never rewritten. When NFI publishes a new version, Neo switches to it at most once a week and finishes the old version's open calls first. Versions so far: " +
+      '<details class="card why"><summary>What Neo is</summary><p class="fine">Neo replays its newest version on the latest finished 5-minute candles every 5 minutes. It buys sharp dips and sells after small bounces, and takes rare big losses. Calls are paper only: ' + esc(D.settings || "") + ". Every call is recorded the first time Neo sees it and never rewritten. When a new version comes out, Neo switches to it at most once a week and finishes the old version's open calls first. Versions so far: " +
       (D.segments || []).map(function (g) { return esc(g.version) + " from " + when(g.since); }).join(", ") + ".</p></details>";
   }
   function show() {
