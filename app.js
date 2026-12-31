@@ -319,31 +319,51 @@
       (f && l && L.length > 1 ? "<span>Picks' average, first → latest scan</span><span>" + sR(f.tk) + " → " + sR(l.tk) + "</span>" : "") + "</div>" +
       '<p class="fine">Live calls are recorded only while the app scans (it re-scans each hour while open). The model itself always learns from the full candle history, so nothing is missed while the app is closed.</p></div>';
   }
+  var OPEN_S = {};
   function renderStrat() {
     var v = $("v-strat"), w = ST.wf;
     if (!w || w.reason) { v.innerHTML = '<div class="card"><p>' + (w ? esc(w.reason) : "Run a scan first.") + "</p></div>"; return; }
     var calls = TRACK.filter(function (t) { return (t.tf || "1h") === cfg.tf; });
     var list = w.byS.slice().sort(function (a, b) { return (b.picks.n ? b.picks.avgR : -9) - (a.picks.n ? a.picks.avgR : -9); });
     var on = function (id) { return cfg.strats[id] !== false; };
-    v.innerHTML = '<h2>Strategies, ranked</h2><p class="fine">Each strategy is scored two ways: on ' + TFC().days + " days of history the model never trained on, and on the live calls recorded on this phone. A strategy whose last " + CE.GATE.last + " picks lose money is switched off automatically (it can still show setups, never TAKE) and switches back on by itself when it recovers.</p>" +
-      list.map(function (b, k) {
-        var id = b.s.id, mine = calls.filter(function (t) { return t.s === id; }), la = liveAcc(mine), open = mine.filter(function (t) { return !t.res; }).length;
-        var chip = !on(id) ? '<span class="chip">Off</span>' : b.nPicks < CE.GATE.min ? '<span class="chip">Learning · ' + b.nPicks + " picks</span>" : b.open ? '<span class="chip" style="background:var(--up);color:#fff">Trading</span>' : '<span class="chip" style="background:var(--dn);color:#fff">Paused · losing lately</span>';
+    var MIN = CE.GATE.min;
+    function state(b) { return !on(b.s.id) ? ["off", "Off", "var(--mute)"] : b.nPicks < MIN ? ["learn", "Learning", "#d9a400"] : b.open ? ["on", "Trading", "var(--up)"] : ["paused", "Paused", "var(--dn)"]; }
+    function verdict(b, st, la) {
+      var n = b.picks.n, t = st[0] === "off" ? "Switched off by you. It still shows setups but never TAKE." :
+        st[0] === "learn" ? (n && b.picks.avgR > 0 ? "Promising, but only " + n + " pick" + (n > 1 ? "s" : "") + " so far. Needs " + MIN + " to trust." : n ? "Not convincing yet: its " + n + " picks lose money on average." : "No picks yet on unseen history.") :
+        st[0] === "on" ? "Working: its last " + CE.GATE.last + " picks are in profit, so it can give TAKE signals." : "Paused: its recent picks lost money. It switches back on by itself when they recover.";
+      if (la.n >= 5) t += la.R >= 0 ? " Live calls agree so far (" + sR(la.R) + ")." : " Live calls disagree so far (" + sR(la.R) + ").";
+      return t;
+    }
+    function side(x) { return x.n ? '<span class="' + (x.R >= 0 ? "up" : "dn") + '">' + x.n + " · " + pc(x.hit) + " won · " + sR(x.R) + "</span>" : '<span class="mute">none yet</span>'; }
+    v.innerHTML = '<h2>Strategies, ranked</h2><p class="fine">Ranked by the average result of the model\'s picks on ' + TFC().days + " days of history it never trained on. Tap a strategy for details. Dot: green trading, amber learning, red paused, grey off.</p>" +
+      '<div class="card" style="padding:2px 14px">' + list.map(function (b, k) {
+        var id = b.s.id, mine = calls.filter(function (t) { return t.s === id; }), la = liveAcc(mine), open = mine.filter(function (t) { return !t.res; }).length, st = state(b);
+        var L = liveAcc(mine.filter(function (t) { return t.d > 0; })), S = liveAcc(mine.filter(function (t) { return t.d < 0; }));
         var hist = LEARN.filter(function (e) { return e.tf === cfg.tf && e.s && e.s[id]; }).map(function (e) { return e.s[id][0]; });
-        return '<div class="card"><div class="row"><div><b style="font-size:18px">' + (k + 1) + ". " + esc(b.s.name) + '</b><div class="fine">' + esc(b.s.from) + "</div></div>" + chip + "</div>" +
-          '<div class="kv"><span>Unseen data: every setup</span><span>' + b.all.n + " · " + pc(b.all.win) + " won · " + sR(b.all.avgR) + "</span>" +
-          "<span>Unseen data: model's picks</span><span class=\"" + (b.picks.avgR >= 0 ? "up" : "dn") + "\">" + (b.picks.n ? b.picks.n + " · " + pc(b.picks.win) + " won · " + sR(b.picks.avgR) : "none") + "</span>" +
+        var big = b.picks.n ? sR(b.picks.avgR) : "–", cls = b.picks.n ? (b.picks.avgR >= 0 ? "up" : "dn") : "mute";
+        return '<details class="srow" data-sid="' + id + '"' + (OPEN_S[id] ? " open" : "") + ' style="border-top:' + (k ? "1px solid var(--line)" : "0") + '">' +
+          '<summary style="display:flex;align-items:center;gap:10px;padding:12px 0;cursor:pointer;list-style:none">' +
+          '<span aria-label="' + st[1] + '" title="' + st[1] + '" style="width:10px;height:10px;border-radius:50%;flex:none;background:' + st[2] + '"></span>' +
+          '<span style="flex:1;min-width:0"><b>' + esc(b.s.name) + '</b><br><span class="fine">' + b.picks.n + " pick" + (b.picks.n === 1 ? "" : "s") + " · live " + (la.n ? sR(la.R) : "–") + "</span></span>" +
+          '<b class="' + cls + '" style="font-size:17px">' + big + "</b></summary>" +
+          '<div style="padding:0 0 14px">' +
+          '<p style="margin:0 0 10px">' + esc(verdict(b, st, la)) + "</p>" +
+          '<div style="display:flex;align-items:baseline;gap:8px"><span class="' + cls + '" style="font-size:28px;font-weight:700">' + big + '</span><span class="fine">avg per pick, on unseen history</span></div>' +
+          '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px">' +
+          '<div style="background:var(--chip);border-radius:10px;padding:10px"><div class="fine">Picks won</div><b>' + (b.picks.n ? Math.round(b.picks.win * b.picks.n) + " of " + b.picks.n + " (" + pc(b.picks.win) + ")" : "none") + "</b></div>" +
+          '<div style="background:var(--chip);border-radius:10px;padding:10px"><div class="fine">Live calls</div><b>' + (la.n ? la.n + " closed · " + sR(la.R) : "None yet") + "</b>" + (open ? '<div class="fine">' + open + " open</div>" : "") + "</div></div>" +
+          '<div class="kv" style="margin-top:10px"><span>Live longs</span>' + side(L) + "<span>Live shorts</span>" + side(S) + "</div>" +
+          '<details class="why"><summary>More details</summary><div class="kv">' +
+          "<span>Unseen data: every setup</span><span>" + b.all.n + " · " + pc(b.all.win) + " won · " + sR(b.all.avgR) + "</span>" +
           "<span>Taken (switch applied)</span><span>" + (b.taken.n ? b.taken.n + " · " + sR(b.taken.avgR) : "none") + "</span>" +
           "<span>Last " + CE.GATE.last + " picks</span><span>" + (b.recent == null ? "–" : sR(b.recent)) + "</span>" +
-          "<span>Live calls closed</span><span>" + (la.n ? la.n + " · " + pc(la.hit) + " hit (model said " + pc(la.pred) + ") · " + sR(la.R) : "none yet") + "</span>" +
-          (function () { var L = liveAcc(mine.filter(function (t) { return t.d > 0; })), S = liveAcc(mine.filter(function (t) { return t.d < 0; }));
-            var c = function (x) { return x.n ? '<span class="' + (x.R >= 0 ? "up" : "dn") + '">' + x.n + " · " + pc(x.hit) + " hit · " + sR(x.R) + "</span>" : "<span>none yet</span>"; };
-            return "<span>&nbsp;&nbsp;of which longs</span>" + c(L) + "<span>&nbsp;&nbsp;of which shorts</span>" + c(S); })() +
-          "<span>Live calls open</span><span>" + open + "</span></div>" +
+          "<span>Live hit rate vs model</span><span>" + (la.n ? pc(la.hit) + " (model said " + pc(la.pred) + ")" : "–") + "</span></div>" +
           '<p class="fine" style="margin-top:10px">Picks\' average result, scan by scan</p>' + spark(hist, 0) +
-          '<details class="why"><summary>Rules</summary><p class="fine">' + esc(b.s.note) + "</p></details>" +
-          '<div style="margin-top:10px"><button data-strat="' + id + '">' + (on(id) ? "Turn off" : "Turn on") + "</button></div></div>";
-      }).join("");
+          '<p class="fine" style="margin-top:10px"><b>From:</b> ' + esc(b.s.from) + "<br><b>Rules:</b> " + esc(b.s.note) + "</p></details>" +
+          '<div style="margin-top:10px"><button data-strat="' + id + '">' + (on(id) ? "Turn off" : "Turn on") + "</button></div></div></details>";
+      }).join("") + "</div>";
+    v.querySelectorAll("details.srow").forEach(function (d) { d.addEventListener("toggle", function () { OPEN_S[d.dataset.sid] = d.open; }); });
   }
   function renderTrack() {
     var v = $("v-track"), done = TRACK.filter(function (t) { return t.res; }), open = TRACK.filter(function (t) { return !t.res; });
