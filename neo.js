@@ -75,7 +75,8 @@
       "<h2>Closed calls</h2>" + (cl.length ? '<div class="card scroll"><table><tr><th>Call</th><th>Held</th><th>Result</th></tr>' + cl.map(closedRow).join("") + "</table></div>" : '<p class="mute">None yet.</p>') +
       ((D.events || []).length ? '<details class="card why"><summary>Recent activity</summary>' + D.events.map(function (e) { return "<div><span>" + esc(e.text) + '</span><span class="fine" style="flex:none">' + ago(e.t) + "</span></div>"; }).join("") + "</details>" : "") +
       '<details class="card why"><summary>What Neo is</summary><p class="fine">Neo replays its newest version on the latest finished 5-minute candles every 5 minutes. It buys sharp dips and sells after small bounces, and takes rare big losses. Calls are paper only: ' + esc(D.settings || "") + ". Every call is recorded the first time Neo sees it and never rewritten. When a new version comes out, Neo switches to it at most once a week and finishes the old version's open calls first. Versions so far: " +
-      (D.segments || []).map(function (g) { return esc(g.version) + " from " + when(g.since); }).join(", ") + ".</p></details>";
+      (D.segments || []).map(function (g) { return esc(g.version) + " from " + when(g.since); }).join(", ") + ".</p></details>" +
+      (ver.list && ver.list.length ? '<details class="card why"><summary>Coins Neo watches (' + ver.list.length + ")</summary><p class=\"fine\">The most traded CoinDCX USDT futures over the last 7 days, by dollar volume, most traded first (crypto only: no stocks, gold, oil or stablecoins). The list is refreshed each time Neo starts a new version or every 10 days.</p><p>" + ver.list.map(esc).join(", ") + "</p></details>" : "");
   }
   function show() {
     render();
