@@ -64,7 +64,7 @@
         '<p class="fine">Neo runs the newest NostalgiaForInfinity version every 5 minutes on the laptop, on the 80 most traded CoinDCX futures, and posts its calls here and on Telegram. It starts once the strategy lab is set up on the laptop (laptop-lab.ps1 -Setup).</p></div>';
       return;
     }
-    var s = D.stats || {}, ver = D.version || {}, stale = Date.now() - D.updated > 20 * 60000, op = D.open || [], cl = D.closed || [];
+    var s = D.stats || {}, ver = D.version || {}, stale = Date.now() - D.updated > 30 * 60000, op = D.open || [], cl = D.closed || [];
     var lt = D.latest && ver.version && D.latest.version !== ver.version ? '<p class="fine">Newer version ' + esc(D.latest.version) + " is out; Neo switches to it at its next weekly switch.</p>" : "";
     v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") +
       '<div class="verdict' + (stale ? "" : " ok") + '"><b class="big">' + (stale ? "Laptop hasn't updated Neo for " + ago(D.updated).replace(" ago", "") : op.length ? op.length + " open call" + (op.length > 1 ? "s" : "") : "No open calls right now") + "</b>" +
