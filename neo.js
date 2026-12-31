@@ -44,7 +44,8 @@
     if (!s.closed) return '<p class="fine">No closed calls yet. Neo usually holds a trade from a few hours to several days, so the first results take a while.</p>';
     return '<div class="lv"><div><span>Closed calls</span><b>' + s.closed + '</b></div><div><span>Won</span><b>' + s.win.toFixed(0) + '%</b></div><div><span>Avg per call</span><b class="' + cls(s.avg) + '">' + pct(s.avg) + "</b></div>" +
       '<div><span>Sum of calls</span><b class="' + cls(s.total) + '">' + pct(s.total, 1) + '</b></div><div><span>Worst call</span><b class="dn">' + pct(s.worst, 1) + '</b></div><div><span>Avg hold</span><b>' + dur(s.held_h) + "</b></div></div>" +
-      '<p class="fine">After CoinDCX fees, GST and slippage. Each call uses about one sixth of the wallet (at most 6 at once), so one call\'s % moves the wallet by roughly a sixth of that.</p>';
+      '<div class="lv"><div><span>Profit on paper</span><b class="' + cls(s.total) + '">' + rsS(stake() * s.total / 100) + '</b></div><div><span>Paper wallet</span><b>' + rs(wallet()) + "</b></div><div><span>Per call</span><b>" + rs(stake()) + "</b></div></div>" +
+      '<p class="fine">After CoinDCX fees, GST and slippage. Up to 6 calls at once, each with a sixth of the wallet.</p>';
   }
   function openCard(c) {
     var L = live(c), held = (Date.now() - c.opened) / 3600000;
@@ -53,9 +54,35 @@
       '<div class="conf"><div class="p ' + cls(L.pnl) + '" style="font-size:26px">' + pct(L.pnl) + '</div><div class="fine">' + (L.src === "live" ? "live, after fees" : "at last laptop update") + "</div></div></div>" +
       '<div class="lv"><div><span>Entry</span><b>' + px(c.entry) + '</b></div><div><span>Now</span><b>' + px(L.p) + '</b></div><div><span>Held</span><b>' + dur(held) + "</b></div></div></div>";
   }
+  /* paper wallet for the rupee amounts: split across Neo's 6 trade slots */
+  var OPENC = {};
+  function wallet() { var w = 60000; try { w = +localStorage.getItem("neo_wallet") || 60000; } catch (e) {} return w; }
+  function stake() { return wallet() / 6; }
+  function rs(x) { return (x < 0 ? "−₹" : "₹") + Math.abs(Math.round(x)).toLocaleString("en-IN"); }
+  function rsS(x) { return (x >= 0 ? "+" : "") + rs(x); }
+  function tm(t) { return new Date(t).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); }
+  function why(c) {
+    var r = (c.exit_reason || "").toLowerCase(), up = c.pnl > 0, sh = c.side === "short";
+    if (/doom/.test(r)) return "Cut the loss (emergency stop)";
+    if (/stoploss|stop_loss|_sl_|stop loss/.test(r)) return up ? "Stop moved into profit, then hit" : "Cut the loss (stop)";
+    if (/trailing/.test(r)) return "Locked in profit as the move faded";
+    if (/derisk|_d_/.test(r)) return up ? "Took profit to reduce risk after a long hold" : "Reduced risk after a long hold";
+    if (/roi/.test(r)) return "Time-based profit target reached";
+    if (/force/.test(r)) return "Closed at the end of a test window";
+    return up ? (sh ? "Took profit after the drop" : "Took profit after the bounce") : "Exit rule fired at a loss";
+  }
   function closedRow(c) {
-    return "<tr><td><b>" + esc(c.coin) + '</b> <span class="' + (c.side === "short" ? "dn" : "up") + '">' + (c.side === "short" ? "S" : "L") + '</span><br><span class="fine">' + esc(c.mode) + " · " + when(c.opened) + "</span></td>" +
-      '<td class="num">' + dur(c.held_h) + '</td><td class="num ' + cls(c.pnl) + '">' + pct(c.pnl) + (c.changed ? '<br><span class="fine">replay differs</span>' : "") + "</td></tr>";
+    var k = esc(c.id), open = !!OPENC[c.id], st = stake(), qty = st / c.entry, prof = st * c.pnl / 100;
+    var row = '<tr class="nrow" data-cid="' + k + '" tabindex="0" role="button" aria-expanded="' + open + '" style="cursor:pointer"><td><b>' + esc(c.coin) + '</b> <span class="' + (c.side === "short" ? "dn" : "up") + '">' + (c.side === "short" ? "S" : "L") + '</span><br><span class="fine">' + esc(c.mode) + " · " + when(c.closed || c.opened) + "</span></td>" +
+      '<td class="num">' + dur(c.held_h) + '</td><td class="num ' + cls(c.pnl) + '">' + pct(c.pnl) + (c.changed ? '<br><span class="fine">replay differs</span>' : "") + ' <span class="fine">' + (open ? "▴" : "▾") + "</span></td></tr>";
+    if (!open) return row;
+    var tile = function (a, b, cl) { return '<div style="background:var(--chip);border-radius:10px;padding:8px 10px"><div class="fine">' + a + '</div><b class="' + (cl || "") + '">' + b + "</b></div>"; };
+    return row + '<tr><td colspan="3" style="padding:0 0 12px"><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">' +
+      tile((c.side === "short" ? "Sold" : "Bought") + " · " + tm(c.opened), px(c.entry)) +
+      tile((c.side === "short" ? "Bought back" : "Sold") + " · " + (c.closed ? tm(c.closed) : "–"), px(c.exit)) +
+      tile((prof >= 0 ? "Profit" : "Loss") + " on " + rs(st), rsS(prof), cls(prof)) +
+      tile("Quantity", (qty >= 100 ? Math.round(qty).toLocaleString("en-IN") : qty.toPrecision(3)) + " " + esc(c.coin)) +
+      '</div><p class="fine" style="margin:8px 0 0">Why it closed: ' + esc(why(c)) + " · fees ≈ " + rs(st * FEE_RT / 100) + " included" + (c.tag ? " · recipe " + esc(c.tag) : "") + (c.late ? " · spotted late" : "") + "</p></td></tr>";
   }
   function render() {
     var v = $("v-neo"); if (!v || v.hidden) return;
@@ -74,11 +101,21 @@
       (op.length ? "<h2>Open calls (" + op.length + ")</h2>" + '<p class="fine">Neo sets no fixed stop or target: it sells when its own exit rules fire, usually a small profit after a bounce. Neo posts each close here and on Telegram.</p>' + op.map(openCard).join("") : "") +
       "<h2>Closed calls</h2>" + (cl.length ? '<div class="card scroll"><table><tr><th>Call</th><th>Held</th><th>Result</th></tr>' + cl.map(closedRow).join("") + "</table></div>" : '<p class="mute">None yet.</p>') +
       ((D.events || []).length ? '<details class="card why"><summary>Recent activity</summary>' + D.events.map(function (e) { return "<div><span>" + esc(e.text) + '</span><span class="fine" style="flex:none">' + ago(e.t) + "</span></div>"; }).join("") + "</details>" : "") +
+      '<details class="card why"><summary>Paper wallet for ₹ amounts</summary><p class="fine">Neo\'s ₹ figures assume this wallet, split across its 6 trade slots. Paper only: change it to match what you\'d really put in.</p><label class="fine" for="neoWallet">Wallet (₹)</label><input id="neoWallet" type="number" inputmode="numeric" min="1000" step="1000" value="' + wallet() + '"></details>' +
       '<details class="card why"><summary>What Neo is</summary><p class="fine">Neo replays its newest version on the latest finished 5-minute candles every 5 minutes. It buys sharp dips and sells after small bounces, and takes rare big losses. Calls are paper only: ' + esc(D.settings || "") + ". Every call is recorded the first time Neo sees it and never rewritten. When a new version comes out, Neo switches to it at most once a week and finishes the old version's open calls first. Versions so far: " +
       (D.segments || []).map(function (g) { return esc(g.version) + " from " + when(g.since); }).join(", ") + ".</p></details>" +
       (ver.list && ver.list.length ? '<details class="card why"><summary>Coins Neo watches (' + ver.list.length + ")</summary><p class=\"fine\">The most traded CoinDCX USDT futures over the last 7 days, by dollar volume, most traded first (crypto only: no stocks, gold, oil or stablecoins). The list is refreshed each time Neo starts a new version or every 10 days.</p><p>" + ver.list.map(esc).join(", ") + "</p></details>" : "");
   }
+  var wired = false;
+  function wire() {
+    var v = $("v-neo"); if (!v || wired) return; wired = true;
+    function tog(e) { var r = e.target.closest && e.target.closest("tr.nrow"); if (!r) return; var id = r.getAttribute("data-cid"); OPENC[id] = !OPENC[id]; render(); }
+    v.addEventListener("click", tog);
+    v.addEventListener("keydown", function (e) { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("tr.nrow")) { e.preventDefault(); tog(e); } });
+    v.addEventListener("change", function (e) { if (e.target.id !== "neoWallet") return; var w = Math.max(1000, Math.round(+e.target.value || 60000)); try { localStorage.setItem("neo_wallet", w); } catch (x) {} render(); });
+  }
   function show() {
+    wire();
     render();
     load(false);
     if (!timer) timer = setInterval(function () { var v = $("v-neo"); if (v && !v.hidden && !document.hidden) { pxAt = 0; load(false); } }, 60000);
