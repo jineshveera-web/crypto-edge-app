@@ -66,7 +66,11 @@
     if (/doom/.test(r)) return "Cut the loss (emergency stop)";
     if (/stoploss|stop_loss|_sl_|stop loss/.test(r)) return up ? "Stop moved into profit, then hit" : "Cut the loss (stop)";
     if (/trailing/.test(r)) return "Locked in profit as the move faded";
-    if (/derisk|_d_/.test(r)) return up ? "Took profit to reduce risk after a long hold" : "Reduced risk after a long hold";
+    if (/derisk/.test(r)) return up ? "Took profit to reduce risk after a long hold" : "Reduced risk after a long hold";
+    if (/_d_\d/.test(r)) return up ? "Took a small profit in a downtrend" : "Downtrend exit";
+    if (/_w_\d/.test(r)) return "Took profit at the top of its range";
+    if (/_[ou]_\d/.test(r)) return up ? (sh ? "Took profit as the drop lost momentum" : "Took profit as the bounce lost momentum") : "Momentum exit";
+    if (/_m$/.test(r)) return "Let the profit run, sold on the pullback";
     if (/roi/.test(r)) return "Time-based profit target reached";
     if (/force/.test(r)) return "Closed at the end of a test window";
     return up ? (sh ? "Took profit after the drop" : "Took profit after the bounce") : "Exit rule fired at a loss";
