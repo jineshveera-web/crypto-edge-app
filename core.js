@@ -761,7 +761,7 @@
           var o = simulate(S, i, u.d, u.s, sA, costPct, tRk, kb.entryMode, Math.max(2, Math.round(holdOf(S, u.s) * kb.holdK)), t1k); if (!o) continue;
           if (o.missed) { missed++; continue; } /* limit order never filled: no trade */
           filled++;
-          if (o.costR > 0.6) continue;
+          if (o.costR > (cfg.maxCostR || 0.25)) continue; /* stop too tight: fees alone would eat over a quarter of a risk unit */
           var f = features(S, i, u.d, u.s, sA, o.costR, B, bm, confAt(S, i, u.d, u.s, cfg.strats, cache)); if (!f) continue;
           busy[u.s] = o.xi;
           if (o.y === null) continue;
@@ -910,6 +910,7 @@
         var t1R = u.tp1R && tR ? Math.min(tR, Math.max(0.25, u.tp1R * kb.tpK * u.stopA / sA)) : null, tp1 = t1R ? entry + u.d * t1R * dist : null;
         if (i + 1 <= last && walkExit(S, i + 1, u.d, entry, sl, tp, hold, st.exit, tp1)) return; /* already exited */
         if (Math.abs(now - entry) > 0.35 * S.atr[last]) return;
+        if (costR > (cfg.maxCostR || 0.25)) return; /* same minimum stop distance as the backtest */
         var f = features(S, i, u.d, u.s, sA, costR, B, bm, confAt(S, i, u.d, u.s, cfg.strats, null)); if (!f) return;
         var tps = st.exit === "prime" ? PR.tpA.map(function (a) { return entry + u.d * a * dist / PR.stopA; }) : null;
         var trail = tp == null && !tps ? (u.d > 0 ? Math.max(sl, S.lo10[last] || sl) : Math.min(sl, S.hi10[last] || sl)) : null;
