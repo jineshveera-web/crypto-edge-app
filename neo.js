@@ -89,8 +89,35 @@
       tile("Quantity", (qty >= 100 ? Math.round(qty).toLocaleString("en-IN") : qty.toPrecision(3)) + " " + esc(c.coin)) +
       '</div><p class="fine" style="margin:8px 0 0">Why it closed: ' + esc(why(c)) + " · fees ≈ " + rs(st * FEE_RT / 100) + " included" + (c.tag ? " · recipe " + esc(c.tag) : "") + (c.late ? " · spotted late" : "") + "</p></td></tr>";
   }
+  /* the Neo tab holds two paper strategies: Neo's calls and the weekly trend basket */
+  var SUB = "neo";
+  try { SUB = localStorage.getItem("neo_sub") || "neo"; } catch (e) {}
+  function toggle() {
+    var b = function (k, t) { return '<button data-sub="' + k + '" aria-pressed="' + (SUB === k) + '" style="flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:' + (SUB === k ? "var(--chip)" : "transparent") + ';font-weight:' + (SUB === k ? 700 : 500) + '">' + t + "</button>"; };
+    return '<div style="display:flex;gap:8px;margin:4px 0 10px">' + b("neo", "Neo calls") + b("basket", "Trend basket") + "</div>";
+  }
+  function basketHTML() {
+    var B = D && D.basket;
+    if (!B) return "<h2>Trend basket</h2>" + '<div class="card"><p><b>Not started yet.</b></p><p class="fine">The laptop starts the basket at its next Neo wake-up after this update, then rebalances every Monday at 05:30 IST.</p></div>';
+    var live = function (p) { var q = PX[p.coin + "USDT"] || PX[p.coin.replace(/^1000+/, "") + "USDT"] * (PX[p.coin + "USDT"] ? 1 : 1000); return q && isFinite(q) ? (q / p.px - 1) * 100 * (p.w > 0 ? 1 : -1) : null; };
+    var pos = B.positions || [], longs = pos.filter(function (p) { return p.w > 0; }), shorts = pos.filter(function (p) { return p.w < 0; });
+    var wk = 0, n = 0; pos.forEach(function (p) { var r = live(p); if (r != null) { wk += Math.abs(p.w) * r; n++; } });
+    var st = stake() * 6, eqR = st * B.equity_pct / 100;
+    var row = function (p) { var r = live(p); return "<tr><td><b>" + esc(p.coin) + '</b></td><td class="num">' + (Math.abs(p.w) * 100).toFixed(1) + '%</td><td class="num">' + px(p.px) + '</td><td class="num ' + cls(r) + '">' + pct(r) + "</td></tr>"; };
+    var tbl = function (list, title) { return list.length ? "<h2>" + title + " (" + list.length + ')</h2><div class="card scroll"><table><tr><th>Coin</th><th>Weight</th><th>Entry</th><th>Since entry</th></tr>' + list.map(row).join("") + "</table></div>" : ""; };
+    return "<h2>Trend basket</h2>" +
+      '<div class="verdict ok"><b class="big ' + cls(B.equity_pct) + '">' + pct(B.equity_pct) + " | " + rsS(eqR) + '</b><p class="fine">Since ' + when(B.start) + " on a " + rs(st) + " paper wallet, after costs, as of the last daily close. This week so far (live): <b class=\"" + cls(wk) + "\">" + (n ? pct(wk) : "–") + "</b>. Next rebalance " + when(B.next) + ".</p></div>" +
+      tbl(longs, "Long") + tbl(shorts, "Short") +
+      ((B.rebalances || []).length ? '<details class="card why"><summary>Weekly rebalances</summary>' + B.rebalances.map(function (r) { return "<div><span>" + when(r.t) + (r.week_pct != null ? ' · <b class="' + cls(r.week_pct) + '">' + pct(r.week_pct) + "</b>" : " · started") + '<br><span class="fine">Long ' + esc(r.longs.join(", ")) + "<br>Short " + esc(r.shorts.join(", ")) + "</span></span></div>"; }).join("") + "</details>" : "") +
+      '<details class="card why"><summary>How the basket works</summary><p class="fine">' + esc(B.rule || "") + " Backtest on 78 CoinDCX coins, Jul 2024 to Jan 2027: +30% a year, deepest fall 23%, 6 of 11 quarters up. It holds both sides, so it doesn't need the market to rise.</p></details>";
+  }
   function render() {
     var v = $("v-neo"); if (!v || v.hidden) return;
+    if (SUB === "basket") { v.innerHTML = toggle() + basketHTML(); return; }
+    renderNeo(v);
+    v.insertAdjacentHTML("afterbegin", toggle());
+  }
+  function renderNeo(v) {
     if (!D) {
       v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") + '<div class="card"><p><b>' + (busy || !lastLoad && !err ? "Loading Neo's calls…" : "Neo hasn't published any calls yet.") + "</b></p>" +
         '<p class="fine">Neo runs its newest version every 5 minutes on the laptop, on the 80 most traded CoinDCX futures, and posts its calls here and on Telegram. It starts once the strategy lab is set up on the laptop (laptop-lab.ps1 -Setup).</p></div>';
@@ -116,6 +143,7 @@
     var v = $("v-neo"); if (!v || wired) return; wired = true;
     function tog(e) { var r = e.target.closest && e.target.closest("tr.nrow"); if (!r) return; var id = r.getAttribute("data-cid"); OPENC[id] = !OPENC[id]; render(); }
     v.addEventListener("click", tog);
+    v.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("button[data-sub]"); if (!b) return; SUB = b.getAttribute("data-sub"); try { localStorage.setItem("neo_sub", SUB); } catch (x) {} render(); });
     v.addEventListener("keydown", function (e) { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("tr.nrow")) { e.preventDefault(); tog(e); } });
     v.addEventListener("change", function (e) { if (e.target.id !== "neoWallet") return; var w = Math.max(1000, Math.round(+e.target.value || 60000)); try { localStorage.setItem("neo_wallet", w); } catch (x) {} render(); });
   }
