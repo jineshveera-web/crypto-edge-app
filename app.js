@@ -248,7 +248,10 @@
   function px(p) { return p >= 1000 ? p.toFixed(1) : p >= 10 ? p.toFixed(3) : p >= 1 ? p.toFixed(4) : p.toPrecision(4); }
   function rs(v) { return (v < 0 ? "−" : "") + "₹" + Math.abs(Math.round(v)).toLocaleString("en-IN"); }
   function pc(x, d) { return (x * 100).toFixed(d || 0) + "%"; }
-  function sR(x) { return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(2) + "R"; }
+  /* R results with their rupee value next to them: 1R = the "Risk per trade (₹)" setting */
+  function sRonly(x) { return (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(2) + "R"; }
+  function sRs(x) { return (x >= 0 ? "+" : "−") + "₹" + Math.round(Math.abs(x) * (cfg.risk || 500)).toLocaleString("en-IN"); }
+  function sR(x) { var sg = x >= 0 ? "+" : "−"; return sg + Math.abs(x).toFixed(2) + "R | " + sg + "₹" + Math.round(Math.abs(x) * (cfg.risk || 500)).toLocaleString("en-IN"); }
   function sname(id) { return CE.STRATS[CE.SID[id]].name; }
   function ago(t) { var m = Math.round((Date.now() - t) / 60000); return m < 60 ? m + " min ago" : Math.round(m / 60) + " h ago"; }
 
@@ -336,7 +339,7 @@
       return t;
     }
     function side(x) { return x.n ? '<span class="' + (x.R >= 0 ? "up" : "dn") + '">' + x.n + " · " + pc(x.hit) + " won · " + sR(x.R) + "</span>" : '<span class="mute">none yet</span>'; }
-    v.innerHTML = '<h2>Strategies, ranked</h2><p class="fine">Ranked by the average result of the model\'s picks on ' + TFC().days + " days of history it never trained on. Tap a strategy for details. Dot: green trading, amber learning, red paused, grey off.</p>" +
+    v.innerHTML = '<h2>Strategies, ranked</h2><p class="fine">Ranked by the average result of the model\'s picks on ' + TFC().days + " days of history it never trained on. Tap a strategy for details. Dot: green trading, amber learning, red paused, grey off. ₹ figures: 1R = your risk per trade (" + "₹" + (cfg.risk || 500).toLocaleString("en-IN") + ", in Settings).</p>" +
       '<div class="card" style="padding:2px 14px">' + list.map(function (b, k) {
         var id = b.s.id, mine = calls.filter(function (t) { return t.s === id; }), la = liveAcc(mine), open = mine.filter(function (t) { return !t.res; }).length, st = state(b);
         var L = liveAcc(mine.filter(function (t) { return t.d > 0; })), S = liveAcc(mine.filter(function (t) { return t.d < 0; }));
@@ -346,10 +349,10 @@
           '<summary style="display:flex;align-items:center;gap:10px;padding:12px 0;cursor:pointer;list-style:none">' +
           '<span aria-label="' + st[1] + '" title="' + st[1] + '" style="width:10px;height:10px;border-radius:50%;flex:none;background:' + st[2] + '"></span>' +
           '<span style="flex:1;min-width:0"><b>' + esc(b.s.name) + '</b><br><span class="fine">' + b.picks.n + " pick" + (b.picks.n === 1 ? "" : "s") + " · live " + (la.n ? sR(la.R) : "–") + "</span></span>" +
-          '<b class="' + cls + '" style="font-size:17px">' + big + "</b></summary>" +
+          '<b class="' + cls + '" style="font-size:16px;white-space:nowrap">' + big + "</b></summary>" +
           '<div style="padding:0 0 14px">' +
           '<p style="margin:0 0 10px">' + esc(verdict(b, st, la)) + "</p>" +
-          '<div style="display:flex;align-items:baseline;gap:8px"><span class="' + cls + '" style="font-size:28px;font-weight:700">' + big + '</span><span class="fine">avg per pick, on unseen history</span></div>' +
+          '<div style="display:flex;align-items:baseline;gap:8px"><span class="' + cls + '" style="font-size:28px;font-weight:700;white-space:nowrap">' + (b.picks.n ? sRonly(b.picks.avgR) : "–") + "</span>" + (b.picks.n ? '<span class="' + cls + '" style="font-size:18px;font-weight:700;white-space:nowrap">' + sRs(b.picks.avgR) + "</span>" : "") + '</div><p class="fine" style="margin:2px 0 0">avg per pick, on unseen history</p>' +
           '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px">' +
           '<div style="background:var(--chip);border-radius:10px;padding:10px"><div class="fine">Picks won</div><b>' + (b.picks.n ? Math.round(b.picks.win * b.picks.n) + " of " + b.picks.n + " (" + pc(b.picks.win) + ")" : "none") + "</b></div>" +
           '<div style="background:var(--chip);border-radius:10px;padding:10px"><div class="fine">Live calls</div><b>' + (la.n ? la.n + " closed · " + sR(la.R) : "None yet") + "</b>" + (open ? '<div class="fine">' + open + " open</div>" : "") + "</div></div>" +
