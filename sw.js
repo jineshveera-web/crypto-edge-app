@@ -1,5 +1,5 @@
 /* Crypto Edge service worker: caches the app shell only. Market data always comes from the network. */
-const V = "ce-v29", SHELL = ["./", "index.html", "app.js", "core.js", "neo.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const V = "ce-v30", SHELL = ["./", "index.html", "app.js", "core.js", "neo.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {

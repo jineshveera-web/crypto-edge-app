@@ -94,7 +94,38 @@
   try { SUB = localStorage.getItem("neo_sub") || "neo"; } catch (e) {}
   function toggle() {
     var b = function (k, t) { return '<button data-sub="' + k + '" aria-pressed="' + (SUB === k) + '" style="flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:' + (SUB === k ? "var(--chip)" : "transparent") + ';font-weight:' + (SUB === k ? 700 : 500) + '">' + t + "</button>"; };
-    return '<div style="display:flex;gap:8px;margin:4px 0 10px">' + b("neo", "Neo calls") + b("basket", "Trend basket") + "</div>";
+    return '<div style="display:flex;gap:8px;margin:4px 0 10px">' + b("neo", "Neo calls") + b("basket", "Trend basket") + b("copy", "Copy wallets") + "</div>";
+  }
+  /* copy wallets: the average position of steady Hyperliquid traders, on CoinDCX coins (lab/copytrade.py) */
+  function copyHTML() {
+    var C = D && D.copy, S = C && C.smart, N = C && C.naive, ch = (C && C.choosing) || {};
+    if (!S) {
+      var msg = !C ? "The laptop starts this at its next Neo wake-up after this update." :
+        ch.pending ? "Checking the weekly history of " + ch.cands + " candidate wallets (" + (ch.cands - ch.pending) + " done). It takes about half an hour, then it starts copying." :
+        "Waiting for the first wallet list.";
+      return "<h2>Copy wallets</h2>" + '<div class="card"><p><b>Not started yet.</b></p><p class="fine">' + esc(msg) + "</p></div>";
+    }
+    var st = wallet(), eqR = st * S.equity_pct / 100;
+    var pos = S.positions || [];
+    var row = function (p) {
+      var mv = (p.px / p.px0 - 1) * 100 * (p.w > 0 ? 1 : -1);
+      return "<tr><td><b>" + esc(p.coin) + '</b> <span class="' + (p.w < 0 ? "dn" : "up") + '">' + (p.w < 0 ? "S" : "L") + '</span><br><span class="fine">' + p.longs + " long · " + p.shorts + ' short</span></td><td class="num">' + (Math.abs(p.w) * 100).toFixed(1) + '%<br><span class="fine">' + rs(Math.abs(p.w) * st) + '</span></td><td class="num">' + px(p.px0) + '</td><td class="num ' + cls(mv) + '">' + pct(mv) + '<br><span class="fine ' + cls(p.pnl_pct) + '">' + rsS(st * p.pnl_pct / 100) + "</span></td></tr>";
+    };
+    var cl = (S.closed || []).map(function (t) {
+      var mv = (t.px1 / t.px0 - 1) * 100 * (t.side === "short" ? -1 : 1);
+      return "<tr><td><b>" + esc(t.coin) + '</b> <span class="' + (t.side === "short" ? "dn" : "up") + '">' + (t.side === "short" ? "S" : "L") + '</span><br><span class="fine">' + when(t.t0) + " → " + when(t.t1) + '</span></td><td class="num">' + dur((t.t1 - t.t0) / 3600000) + '</td><td class="num ' + cls(mv) + '">' + pct(mv) + '<br><span class="fine ' + cls(t.pnl_pct) + '">' + rsS(st * t.pnl_pct / 100) + "</span></td></tr>";
+    }).join("");
+    var rej = Object.keys(ch.rejected || {}).map(function (k) { return esc(k) + " " + ch.rejected[k]; }).join(" · ");
+    var w = (C.wallets || []).map(function (x) { return "<tr><td>" + esc(x.addr) + '</td><td class="num">' + (x.up != null ? x.up + "/12" : "–") + '</td><td class="num">' + (x.dd != null ? x.dd + "%" : "–") + '</td><td class="num ' + cls(x.hold) + '">' + pct(x.hold, 1) + "</td></tr>"; }).join("");
+    return "<h2>Copy wallets</h2>" +
+      '<div class="verdict ok"><b class="big ' + cls(S.equity_pct) + '">' + pct(S.equity_pct) + " | " + rsS(eqR) + '</b><p class="fine">Since ' + when(S.start) + " on a " + rs(st) + " paper wallet, after costs (" + pct(-S.fees_pct) + " in fees so far). " +
+      S.invested + "% of the wallet in trades now, " + S.n_trades + " closed" + (S.win_pct != null ? ", " + S.win_pct + "% won" : "") + ". Updated " + ago(S.as_of) + ".</p></div>" +
+      (N ? '<div class="lv"><div><span>Steady wallets</span><b class="' + cls(S.equity_pct) + '">' + pct(S.equity_pct) + '</b></div><div><span>Last month\'s top 25</span><b class="' + cls(N.equity_pct) + '">' + pct(N.equity_pct) + '</b></div><div><span>Difference</span><b class="' + cls(S.equity_pct - N.equity_pct) + '">' + pct(S.equity_pct - N.equity_pct) + "</b></div></div>" +
+        '<p class="fine">The second book copies the 25 wallets with the biggest profit last month, with no other checks, to see whether choosing steady traders really helps.</p>' : "") +
+      (pos.length ? "<h2>Holding now (" + pos.length + ')</h2><div class="card scroll"><table><tr><th>Coin · wallets</th><th>Size</th><th>Entry</th><th>Move · P&amp;L</th></tr>' + pos.map(row).join("") + "</table></div>" : '<p class="fine">No positions right now: the wallets followed are mostly in cash or in coins CoinDCX doesn\'t list.</p>') +
+      (cl ? '<details class="card why"><summary>Closed trades (last ' + (S.closed || []).length + ')</summary><div class="scroll"><table><tr><th>Coin</th><th>Held</th><th>Move · P&amp;L</th></tr>' + cl + "</table></div></details>" : "") +
+      (w ? '<details class="card why"><summary>Wallets followed (' + (C.wallets || []).length + ')</summary><p class="fine">Chosen ' + (ch.chosen_at ? when(ch.chosen_at) : "–") + ": " + (ch.passed || 0) + " of " + (ch.cands || 0) + " candidates passed" + (ch.board_n ? " (from " + ch.board_n.toLocaleString("en-IN") + " accounts)" : "") + ". Rejected: " + (rej || "none") + '.</p><div class="scroll"><table><tr><th>Wallet</th><th>Weeks up</th><th>Worst fall</th><th>Last 4 weeks</th></tr>' + w + "</table></div></details>" : "") +
+      '<details class="card why"><summary>How copy wallets works</summary><p class="fine">' + esc(C.rule || "") + " Paper only. Research on copy trading warns that last month's top traders usually do much worse the month after, so this is judged on its forward results alone.</p></details>";
   }
   function basketHTML() {
     var B = D && D.basket;
@@ -122,6 +153,7 @@
   function render() {
     var v = $("v-neo"); if (!v || v.hidden) return;
     if (SUB === "basket") { v.innerHTML = toggle() + basketHTML(); return; }
+    if (SUB === "copy") { v.innerHTML = toggle() + copyHTML(); return; }
     renderNeo(v);
     if (D) v.insertAdjacentHTML("afterbegin", levToggle());
     v.insertAdjacentHTML("afterbegin", toggle());
