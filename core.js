@@ -658,12 +658,13 @@
     if (from + hold - 1 < S.n) { j = from + hold - 1; return { ex: S.c[j], why: "TIME", j: j }; }
     return null;
   }
-  /* research switch (lab only): cap every strategy's profit target at a fixed % of the entry price; null = off */
-  var FIX = { tpPct: null };
+  /* research switches (lab only): cap every strategy's profit target at a fixed % of the entry price, and/or put every
+     stop at a fixed % from the entry price; null = off */
+  var FIX = { tpPct: null, slPct: null };
   function simulate(S, i, d, s, stopA, costPct, tpRo, mode, holdO, tp1Ro) {
     var fl = fillAt(S, i, d, mode); if (!fl) return null; if (fl.missed) return { missed: true, xi: i + 1 };
     var j0 = fl.j || i + 1;
-    var st = STRATS[SID[s]], tR = tpRo || st.tpR, e = fl.e, dist = stopA * S.atr[i], sl = e - d * dist, tp = tR ? e + d * tR * dist : null, costR = costPct / 100 * e / dist;
+    var st = STRATS[SID[s]], tR = tpRo || st.tpR, e = fl.e, dist = FIX.slPct ? e * FIX.slPct / 100 : stopA * S.atr[i], sl = e - d * dist, tp = tR ? e + d * tR * dist : null, costR = costPct / 100 * e / dist;
     var tp1 = st.exit === "half" && tp1Ro ? e + d * tp1Ro * dist : null, kind = st.exit;
     if (FIX.tpPct) { var cap = e * FIX.tpPct / 100; tp = e + d * (tp != null ? Math.min(Math.abs(tp - e), cap) : cap); tp1 = null; kind = "fixed"; }
     var x = walkExit(S, j0, d, e, sl, tp, holdO || holdOf(S, s), kind, tp1);
