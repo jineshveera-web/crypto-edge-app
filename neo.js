@@ -29,7 +29,7 @@
     var p = PX[c.coin + "USDT"] || PX[c.coin.replace(/^1000+/, "") + "USDT"];
     if (!p) return { p: c.last, pnl: c.pnl, src: "laptop" };
     if (!PX[c.coin + "USDT"]) p = p * 1000; /* 1000PEPE-style contracts priced per 1000 */
-    var r = (p / c.entry - 1) * 100 * (c.side === "short" ? -1 : 1) - FEE_RT;
+    var lv = c.lev || 1, r = ((p / c.entry - 1) * 100 * (c.side === "short" ? -1 : 1) - FEE_RT) * lv;
     return { p: p, pnl: r, src: "live" };
   }
   function load(force) {
@@ -77,7 +77,7 @@
     return up ? (sh ? "Took profit after the drop" : "Took profit after the bounce") : "Exit rule fired at a loss";
   }
   function closedRow(c) {
-    var k = esc(c.id), open = !!OPENC[c.id], st = stake(), qty = st / c.entry, prof = st * c.pnl / 100;
+    var k = esc(c.id), open = !!OPENC[c.id], st = stake(), qty = st * (c.lev || 1) / c.entry, prof = st * c.pnl / 100;
     var row = '<tr class="nrow" data-cid="' + k + '" tabindex="0" role="button" aria-expanded="' + open + '" style="cursor:pointer"><td><b>' + esc(c.coin) + '</b> <span class="' + (c.side === "short" ? "dn" : "up") + '">' + (c.side === "short" ? "S" : "L") + '</span><br><span class="fine">' + esc(c.mode) + " · " + when(c.closed || c.opened) + "</span></td>" +
       '<td class="num">' + dur(c.held_h) + '</td><td class="num ' + cls(c.pnl) + '">' + pct(c.pnl) + (c.changed ? '<br><span class="fine">replay differs</span>' : "") + ' <span class="fine">' + (open ? "▴" : "▾") + "</span></td></tr>";
     if (!open) return row;
@@ -111,10 +111,19 @@
       ((B.rebalances || []).length ? '<details class="card why"><summary>Weekly rebalances</summary>' + B.rebalances.map(function (r) { return "<div><span>" + when(r.t) + (r.week_pct != null ? ' · <b class="' + cls(r.week_pct) + '">' + pct(r.week_pct) + "</b>" : " · started") + '<br><span class="fine">Long ' + esc(r.longs.join(", ")) + "<br>Short " + esc(r.shorts.join(", ")) + "</span></span></div>"; }).join("") + "</details>" : "") +
       '<details class="card why"><summary>How the basket works</summary><p class="fine">' + esc(B.rule || "") + " Backtest on 78 CoinDCX coins, Jul 2024 to Jan 2027: +30% a year, deepest fall 23%, 6 of 11 quarters up. It holds both sides, so it doesn't need the market to rise.</p></details>";
   }
+  var LEV = 1;
+  try { LEV = +localStorage.getItem("neo_lev") || 1; } catch (e) {}
+  function levToggle() {
+    var b = function (k) { return '<button data-lev="' + k + '" aria-pressed="' + (LEV === k) + '" style="padding:5px 14px;border-radius:999px;border:1px solid var(--line);background:' + (LEV === k ? "var(--chip)" : "transparent") + ';font-weight:' + (LEV === k ? 700 : 500) + '">' + k + "x</button>"; };
+    var x2 = D && D.x2;
+    return '<div style="display:flex;gap:6px;align-items:center;margin:0 0 4px"><span class="fine" style="margin-right:4px">Leverage</span>' + b(1) + b(2) + "</div>" +
+      (LEV === 2 ? '<p class="fine" style="margin:0 0 6px">The same strategy at 2x, tracked separately' + (x2 && x2.since ? " since " + when(x2.since) : "") + ". Exits can differ from 1x, because Neo\'s rules look at the profit on the stake.</p>" : "");
+  }
   function render() {
     var v = $("v-neo"); if (!v || v.hidden) return;
     if (SUB === "basket") { v.innerHTML = toggle() + basketHTML(); return; }
     renderNeo(v);
+    if (D) v.insertAdjacentHTML("afterbegin", levToggle());
     v.insertAdjacentHTML("afterbegin", toggle());
   }
   function renderNeo(v) {
@@ -123,10 +132,11 @@
         '<p class="fine">Neo runs its newest version every 5 minutes on the laptop, on the 80 most traded CoinDCX futures, and posts its calls here and on Telegram. It starts once the strategy lab is set up on the laptop (laptop-lab.ps1 -Setup).</p></div>';
       return;
     }
-    var s = D.stats || {}, ver = D.version || {}, stale = Date.now() - D.updated > 30 * 60000, op = D.open || [], cl = D.closed || [];
+    var X = LEV === 2 && D.x2 ? D.x2 : D;
+    var s = X.stats || {}, ver = D.version || {}, stale = Date.now() - D.updated > 30 * 60000, op = X.open || [], cl = X.closed || [];
     var lt = D.latest && ver.version && D.latest.version !== ver.version ? '<p class="fine">Newer version ' + esc(D.latest.version) + " is out; Neo switches to it at its next weekly switch.</p>" : "";
     v.innerHTML = "<h2>Neo</h2>" + (err ? '<p class="dn">' + esc(err) + "</p>" : "") +
-      '<div class="verdict' + (stale ? "" : " ok") + '"><b class="big">' + (stale ? "Laptop hasn't updated Neo for " + ago(D.updated).replace(" ago", "") : op.length ? op.length + " open call" + (op.length > 1 ? "s" : "") : "No open calls right now") + "</b>" +
+      '<div class="verdict' + (stale ? "" : " ok") + '"><b class="big">' + (LEV === 2 ? "2x · " : "") + (stale ? "Laptop hasn't updated Neo for " + ago(D.updated).replace(" ago", "") : op.length ? op.length + " open call" + (op.length > 1 ? "s" : "") : "No open calls right now") + "</b>" +
       '<p class="fine">' + "Neo " + esc(ver.version || "") + " · " + (ver.coins || "?") + " coins · running since " + (ver.since ? when(ver.since) : "–") + " · updated " + ago(D.updated) +
       (stale ? ". The laptop may be asleep, off or offline; calls continue when it's back (missed ones show as spotted late)." : "") + "</p>" + lt + "</div>" +
       '<div class="card">' + statsHTML(s) + (s.vanished ? '<p class="fine">' + s.vanished + " call" + (s.vanished > 1 ? "s" : "") + " vanished from a later replay (Neo's small look-ahead leak at work); they're left out of the results.</p>" : "") + "</div>" +
@@ -143,6 +153,7 @@
     var v = $("v-neo"); if (!v || wired) return; wired = true;
     function tog(e) { var r = e.target.closest && e.target.closest("tr.nrow"); if (!r) return; var id = r.getAttribute("data-cid"); OPENC[id] = !OPENC[id]; render(); }
     v.addEventListener("click", tog);
+    v.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("button[data-lev]"); if (!b) return; LEV = +b.getAttribute("data-lev"); try { localStorage.setItem("neo_lev", LEV); } catch (x) {} render(); });
     v.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("button[data-sub]"); if (!b) return; SUB = b.getAttribute("data-sub"); try { localStorage.setItem("neo_sub", SUB); } catch (x) {} render(); });
     v.addEventListener("keydown", function (e) { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("tr.nrow")) { e.preventDefault(); tog(e); } });
     v.addEventListener("change", function (e) { if (e.target.id !== "neoWallet") return; var w = Math.max(1000, Math.round(+e.target.value || 60000)); try { localStorage.setItem("neo_wallet", w); } catch (x) {} render(); });
