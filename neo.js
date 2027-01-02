@@ -43,15 +43,15 @@
   function statsHTML(s) {
     if (!s.closed) return '<p class="fine">No closed calls yet. Neo usually holds a trade from a few hours to several days, so the first results take a while.</p>';
     return '<div class="lv"><div><span>Closed calls</span><b>' + s.closed + '</b></div><div><span>Won</span><b>' + s.win.toFixed(0) + '%</b></div><div><span>Avg per call</span><b class="' + cls(s.avg) + '">' + pct(s.avg) + "</b></div>" +
-      '<div><span>Sum of calls</span><b class="' + cls(s.total) + '">' + pct(s.total, 1) + '</b></div><div><span>Worst call</span><b class="dn">' + pct(s.worst, 1) + '</b></div><div><span>Avg hold</span><b>' + dur(s.held_h) + "</b></div></div>" +
+      '<div><span>Sum of calls</span><b class="' + cls(s.total) + '">' + pct(s.total, 1) + '</b></div><div><span>Worst call</span><b class="' + cls(s.worst) + '">' + pct(s.worst, 1) + '</b></div><div><span>Avg hold</span><b>' + dur(s.held_h) + "</b></div></div>" +
       '<div class="lv"><div><span>Profit on paper</span><b class="' + cls(s.total) + '">' + rsS(stake() * s.total / 100) + '</b></div><div><span>Paper wallet</span><b>' + rs(wallet()) + "</b></div><div><span>Per call</span><b>" + rs(stake()) + "</b></div></div>" +
-      '<p class="fine">After CoinDCX fees, GST and slippage. Up to 6 calls at once, each with a sixth of the wallet.</p>';
+      '<p class="fine">' + (LEV === 2 ? "<b>Showing the 2x copy</b> (switch to 1x above). " : "") + 'After CoinDCX fees, GST and slippage. Up to 6 calls at once, each with a sixth of the wallet.</p>';
   }
   function openCard(c) {
     var L = live(c), held = (Date.now() - c.opened) / 3600000;
-    return '<div class="card sig"><div class="top"><div><div class="sym">' + esc(c.coin) + ' <span class="side ' + (c.side === "short" ? "S" : "L") + '">' + (c.side === "short" ? "SHORT" : "LONG") + "</span></div>" +
+    return '<div class="card sig"><div class="top"><div><div class="sym">' + esc(c.coin) + ' <span class="side ' + (c.side === "short" ? "S" : "L") + '">' + (c.side === "short" ? "SHORT" : "LONG") + "</span>" + ((c.lev || 1) > 1 ? ' <span class="side" style="background:var(--chip);color:inherit">' + c.lev + "x</span>" : "") + "</div>" +
       '<p class="fine">' + esc(c.mode) + (c.tag ? " · recipe " + esc(c.tag) : "") + " · opened " + when(c.opened) + (c.late ? " · spotted late (laptop was off)" : "") + "</p></div>" +
-      '<div class="conf"><div class="p ' + cls(L.pnl) + '" style="font-size:26px">' + pct(L.pnl) + '</div><div class="fine">' + (L.src === "live" ? "live, after fees" : "at last laptop update") + "</div></div></div>" +
+      '<div class="conf"><div class="p ' + cls(L.pnl) + '" style="font-size:26px">' + pct(L.pnl) + '</div><div class="fine">' + (L.src === "live" ? "live, after fees" : "at last laptop update") + ((c.lev || 1) > 1 ? " · at " + c.lev + "x" : "") + "</div></div></div>" +
       '<div class="lv"><div><span>Entry</span><b>' + px(c.entry) + '</b></div><div><span>Now</span><b>' + px(L.p) + '</b></div><div><span>Held</span><b>' + dur(held) + "</b></div></div></div>";
   }
   /* paper wallet for the rupee amounts: split across Neo's 6 trade slots */
