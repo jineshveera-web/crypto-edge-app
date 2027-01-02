@@ -658,12 +658,15 @@
     if (from + hold - 1 < S.n) { j = from + hold - 1; return { ex: S.c[j], why: "TIME", j: j }; }
     return null;
   }
+  /* research switch (lab only): cap every strategy's profit target at a fixed % of the entry price; null = off */
+  var FIX = { tpPct: null };
   function simulate(S, i, d, s, stopA, costPct, tpRo, mode, holdO, tp1Ro) {
     var fl = fillAt(S, i, d, mode); if (!fl) return null; if (fl.missed) return { missed: true, xi: i + 1 };
     var j0 = fl.j || i + 1;
     var st = STRATS[SID[s]], tR = tpRo || st.tpR, e = fl.e, dist = stopA * S.atr[i], sl = e - d * dist, tp = tR ? e + d * tR * dist : null, costR = costPct / 100 * e / dist;
-    var tp1 = st.exit === "half" && tp1Ro ? e + d * tp1Ro * dist : null;
-    var x = walkExit(S, j0, d, e, sl, tp, holdO || holdOf(S, s), st.exit, tp1);
+    var tp1 = st.exit === "half" && tp1Ro ? e + d * tp1Ro * dist : null, kind = st.exit;
+    if (FIX.tpPct) { var cap = e * FIX.tpPct / 100; tp = e + d * (tp != null ? Math.min(Math.abs(tp - e), cap) : cap); tp1 = null; kind = "fixed"; }
+    var x = walkExit(S, j0, d, e, sl, tp, holdO || holdOf(S, s), kind, tp1);
     if (!x) return { entry: e, sl: sl, tp: tp, tp1: tp1, dist: dist, costR: costR, why: "open", xi: S.n - 1, y: null };
     var carry = carryWindow(S, d, e, dist, S.t[j0], S.t[x.j] + S.ms, remFromParts(S, x.parts));
     var R = d * (x.ex - e) / dist - costR - carry;
@@ -999,7 +1002,7 @@
     var a = anchor(sig, S); if (!a || a.missed) return { rem: a && a.missed ? 0 : 1, tps: 0, ex: null, parts: [], missed: !!(a && a.missed) };
     return halfExit(S, a.from, sig.d, a.e, a.sl, a.tp1, a.tp, sig.hold, S.n - 1);
   }
-  var CE = { REG: REG, PAIRS: PAIRS, crossPrep: crossPrep, regOk: regOk, adx: adx, LPV: LPV, POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
+  var CE = { FIX: FIX, REG: REG, PAIRS: PAIRS, crossPrep: crossPrep, regOk: regOk, adx: adx, LPV: LPV, POC: POC, pocProfile: pocProfile, pocLevels: pocLevels, halfExit: halfExit, partsNow: partsNow, SMC: SMC, lab: lab, LAB: LAB, knobs: knobs, confAt: confAt, H: H, PR: PR, VP: VP, CARRY: CARRY, carryWindow: carryWindow, fillAt: fillAt, anchor: anchor, profileOf: profileOf, GATE: GATE, primeNow: primeNow, TF: TF, ema: ema, rsi: rsi, atr: atr, cols: cols, resample: resample, prepare: prepare, alignBtc: alignBtc, STRATS: STRATS, SID: SID, setupsAt: setupsAt,
     simulate: simulate, features: features, fnames: fnames, NBASE: NBASE, buildRows: buildRows, fitLR: fitLR, fitPlatt: fitPlatt, fitPipeline: fitPipeline, predict: predict,
     evR: evR, breakEven: breakEven, explain: explain, stats: stats, walkForward: walkForward, take: take, liveSetups: liveSetups, settle: settle, WARM: WARM };
   if (typeof module !== "undefined" && module.exports) module.exports = CE; else root.CE = CE;
