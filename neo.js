@@ -94,7 +94,37 @@
   try { SUB = localStorage.getItem("neo_sub") || "neo"; } catch (e) {}
   function toggle() {
     var b = function (k, t) { return '<button data-sub="' + k + '" aria-pressed="' + (SUB === k) + '" style="flex:1;padding:8px;border-radius:10px;border:1px solid var(--line);background:' + (SUB === k ? "var(--chip)" : "transparent") + ';font-weight:' + (SUB === k ? 700 : 500) + '">' + t + "</button>"; };
-    return '<div style="display:flex;gap:8px;margin:4px 0 10px">' + b("neo", "Neo calls") + b("basket", "Trend basket") + b("copy", "Copy wallets") + "</div>";
+    return '<div style="display:flex;gap:8px;margin:4px 0 10px">' + b("neo", "Neo") + b("basket", "Basket") + b("copy", "Copy") + b("mod", "Mod") + "</div>";
+  }
+  /* Mod Strategies: the app's strategies on 4h with fixed exits, paper (lab/mod.js on the laptop) */
+  function modStake() { var w = 1000; try { w = +localStorage.getItem("neo_mod_stake") || 1000; } catch (e) {} return w; }
+  function modHTML() {
+    var M = D && D.mod;
+    if (!M) return "<h2>Mod Strategies</h2>" + '<div class="card"><p><b>Not started yet.</b></p><p class="fine">The laptop starts it at its next Neo wake-up after this update. New trades come on each 4-hour candle (05:30, 09:30, 13:30, 17:30, 21:30 and 01:30 IST).</p></div>';
+    var st = modStake(), ru = M.rules || {}, lo = ru.long || {}, sh = ru.short || {};
+    var tile = function (t, x) {
+      if (!x || !x.n) return '<div><span>' + t + '</span><b>–</b><span class="fine">no closed trades yet</span></div>';
+      return '<div><span>' + t + '</span><b class="' + cls(x.sum) + '">' + rsS(st * x.sum / 100) + '</b><span class="fine">' + x.n + " closed · " + x.won + " won / " + (x.n - x.won) + " lost · avg " + pct(x.avg) + "</span></div>";
+    };
+    var livePx = function (p) { var q = PX[p.coin + "USDT"] || (PX[p.coin.replace(/^1000+/, "") + "USDT"] ? PX[p.coin.replace(/^1000+/, "") + "USDT"] * 1000 : null); return q && p.last && Math.abs(q / p.last - 1) < 0.3 ? q : p.last; }; /* a live price far from the laptop's is a different contract: ignore it */
+    var orow = function (p) {
+      var q = livePx(p), mv = (q / p.entry - 1) * 100 * p.d;
+      return "<tr><td><b>" + esc(p.coin) + '</b> <span class="' + (p.d < 0 ? "dn" : "up") + '">' + (p.d < 0 ? "S" : "L") + '</span><br><span class="fine">' + esc(p.name) + " · " + when(p.t_in) + '</span></td><td class="num">' + px(p.entry) + '<br><span class="fine">+' + p.tpp + "% / −" + p.slp + '%</span></td><td class="num ' + cls(mv) + '">' + pct(mv) + '<br><span class="fine">' + rsS(st * (mv - FEE_RT) / 100) + "</span></td></tr>";
+    };
+    var why = { target: "target", stop: "stop", time: "time limit" };
+    var crow = function (c) {
+      return "<tr><td><b>" + esc(c.coin) + '</b> <span class="' + (c.d < 0 ? "dn" : "up") + '">' + (c.d < 0 ? "S" : "L") + '</span><br><span class="fine">' + esc(c.name) + " · " + when(c.t_out) + '</span></td><td class="num">' + esc(why[c.why] || c.why) + '<br><span class="fine">' + dur((c.t_out - c.t_in) / 3600000) + '</span></td><td class="num ' + cls(c.pct) + '">' + pct(c.pct) + '<br><span class="fine">' + rsS(st * c.pct / 100) + "</span></td></tr>";
+    };
+    var bys = (M.by_strategy || []).map(function (x) { return "<tr><td>" + esc(x.name) + '</td><td class="num">' + x.n + '</td><td class="num">' + x.win.toFixed(0) + '%</td><td class="num ' + cls(x.avg) + '">' + pct(x.avg) + "</td></tr>"; }).join("");
+    var a = M.all || {};
+    return "<h2>Mod Strategies</h2>" +
+      '<div class="verdict ok"><b class="big ' + cls(a.sum || 0) + '">' + (a.n ? pct(a.avg) + " a trade | " + rsS(st * a.sum / 100) : "No closed trades yet") + '</b><p class="fine">Since ' + when(M.start) + ", paper, " + rs(st) + " per trade, after costs. " + (a.n ? a.n + " closed: " + a.targets + " hit the target, " + a.stops + " the stop. " : "") + M.n_open + " open. Updated " + (M.as_of ? ago(M.as_of) : "–") + ".</p></div>" +
+      '<div class="lv">' + tile("Longs (target +" + lo.tp + "%, stop −" + lo.sl + "%)", M.long) + tile("Shorts (target +" + sh.tp + "%, stop −" + sh.sl + "%)", M.short) + "</div>" +
+      '<p class="fine" style="display:flex;align-items:center;gap:8px;margin:6px 0">Per trade (₹) <input id="modStake" type="number" inputmode="numeric" min="100" step="100" value="' + st + '" style="width:110px;padding:6px;border-radius:8px;border:1px solid var(--line)"></p>' +
+      ((M.open || []).length ? "<h2>Open (" + M.n_open + ')</h2><div class="card scroll"><table><tr><th>Coin · strategy</th><th>Entry · exits</th><th>Now</th></tr>' + M.open.map(orow).join("") + "</table></div>" : "") +
+      ((M.closed || []).length ? '<details class="card why"><summary>Closed trades (last ' + M.closed.length + ')</summary><div class="scroll"><table><tr><th>Coin</th><th>Exit</th><th>Result</th></tr>' + M.closed.map(crow).join("") + "</table></div></details>" : "") +
+      (bys ? '<details class="card why"><summary>By strategy</summary><div class="scroll"><table><tr><th>Strategy</th><th>Trades</th><th>Won</th><th>Avg</th></tr>' + bys + "</table></div></details>" : "") +
+      '<details class="card why"><summary>How Mod Strategies works</summary><p class="fine">Every app strategy on 4-hour candles, on Neo\'s 80 coins, entering at the open after the signal. Longs: take profit ' + lo.tp + "%, stop " + lo.sl + "%. Shorts: take profit " + sh.tp + "%, stop " + sh.sl + "%. Each strategy\'s own time limit, one trade per strategy per coin at a time, costs 0.168% per round trip and funding. In the backtest, shorts with these exits made +0.06% a trade before 2026 and +0.20% in 2026; longs lost at every stop tested. The exits can be changed on request; a change applies to new trades.</p></details>";
   }
   /* copy wallets: the average position of steady Hyperliquid traders, on CoinDCX coins (lab/copytrade.py) */
   function copyHTML() {
@@ -154,6 +184,7 @@
     var v = $("v-neo"); if (!v || v.hidden) return;
     if (SUB === "basket") { v.innerHTML = toggle() + basketHTML(); return; }
     if (SUB === "copy") { v.innerHTML = toggle() + copyHTML(); return; }
+    if (SUB === "mod") { v.innerHTML = toggle() + modHTML(); return; }
     renderNeo(v);
     if (D) v.insertAdjacentHTML("afterbegin", levToggle());
     v.insertAdjacentHTML("afterbegin", toggle());
@@ -188,7 +219,7 @@
     v.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("button[data-lev]"); if (!b) return; LEV = +b.getAttribute("data-lev"); try { localStorage.setItem("neo_lev", LEV); } catch (x) {} render(); });
     v.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("button[data-sub]"); if (!b) return; SUB = b.getAttribute("data-sub"); try { localStorage.setItem("neo_sub", SUB); } catch (x) {} render(); });
     v.addEventListener("keydown", function (e) { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("tr.nrow")) { e.preventDefault(); tog(e); } });
-    v.addEventListener("change", function (e) { if (e.target.id !== "neoWallet") return; var w = Math.max(1000, Math.round(+e.target.value || 60000)); try { localStorage.setItem("neo_wallet", w); } catch (x) {} render(); });
+    v.addEventListener("change", function (e) { if (e.target.id === "modStake") { try { localStorage.setItem("neo_mod_stake", Math.max(100, Math.round(+e.target.value || 1000))); } catch (x) {} render(); return; } if (e.target.id !== "neoWallet") return; var w = Math.max(1000, Math.round(+e.target.value || 60000)); try { localStorage.setItem("neo_wallet", w); } catch (x) {} render(); });
   }
   function show() {
     wire();
